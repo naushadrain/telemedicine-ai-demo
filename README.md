@@ -368,13 +368,311 @@ and mocked network responses for Wasabi and OpenAI.
 5. Click **Disconnect**. The server logs connection and disconnection without
    recording message content.
 
-Only direct local development connections are accepted. Use synthetic text
-only. The message limit is 16 KiB. Invalid JSON, binary messages and unknown
+Only direct local development connections are accepted. Use synthetic data
+only. The default message limit is 16 KiB. Invalid JSON, binary messages and unknown
 events receive an `error` event. This test has no audio processing, storage,
 database writes or OpenAI calls.
 
 Run `npm run test:e2e -- test/realtime-transcription.e2e-spec.ts` for the
 isolated WebSocket tests.
+
+## Phase 2.1 WebSocket audio sessions in Postman
+
+Open a native WebSocket request to `ws://localhost:3000/realtime-transcription`
+in development. Choose **No Auth** and click **Connect**. After the
+`connected` event, send the following JSON as a text message.
+
+```json
+{ "event": "audio:start", "data": {} }
+```
+
+The server creates one in-memory session on this connection. Example response
+
+```json
+{
+  "event": "audio:started",
+  "data": {
+    "success": true,
+    "sessionId": "bccf633d-248c-4f74-bfe0-1424e229dd21",
+    "status": "ACTIVE",
+    "startedAt": "2026-12-22T06:33:03.859Z"
+  }
+}
+```
+
+Keep the same connection open. Replace the example UUID below with the
+`data.sessionId` you received and send this message.
+
+```json
+{
+  "event": "audio:stop",
+  "data": { "sessionId": "bccf633d-248c-4f74-bfe0-1424e229dd21" }
+}
+```
+
+The server returns the same ID and elapsed time in milliseconds. Example response
+
+```json
+{
+  "event": "audio:stopped",
+  "data": {
+    "success": true,
+    "sessionId": "bccf633d-248c-4f74-bfe0-1424e229dd21",
+    "status": "STOPPED",
+    "durationMs": 7,
+    "totalChunks": 0,
+    "totalBytes": 0
+  }
+}
+```
+
+Send `audio:start` again for a new UUID. Disconnecting discards the active
+session. No recording is captured or saved, and these temporary UUIDs cannot
+be used with the REST transcription API. Ping remains available throughout.
+
+Invalid requests return an `error` event with `data.success` set to `false`,
+a message and a code. The active session remains unchanged.
+
+| Code | Cause |
+| --- | --- |
+| `SESSION_ALREADY_ACTIVE` | A second start on the same connection |
+| `INVALID_SESSION_ID` | A chunk or stop without a valid UUID v4 in `data.sessionId` |
+| `SESSION_NOT_FOUND` | Unknown, stopped, disconnected or another connection's session |
+
+## Phase 2.2 WebSocket audio chunks in Postman
+
+Use **New → WebSocket** with **No Auth**. Connect directly to
+`ws://localhost:3000/realtime-transcription` in development. Send each example
+as a separate **JSON text** message on the same connection. Use synthetic
+audio only. The gateway decodes each chunk in memory, counts its bytes and
+discards it. It does not save, play or transcribe the recording.
+
+**1. Start a session.**
+
+```json
+{ "event": "audio:start", "data": {} }
+```
+
+Copy `data.sessionId` from `audio:started` and replace the sample UUID in
+every request below. Each new session starts at index `0`.
+
+**2. Send four bytes of synthetic silence.**
+
+```json
+{
+  "event": "audio:chunk",
+  "data": {
+    "sessionId": "b134a8e8-939e-404e-880a-dd41f4ba64db",
+    "chunkIndex": 0,
+    "audioBase64": "AAAAAA=="
+  }
+}
+```
+
+The server sends one acknowledgement for each accepted chunk.
+
+```json
+{
+  "event": "audio:ack",
+  "data": {
+    "success": true,
+    "sessionId": "b134a8e8-939e-404e-880a-dd41f4ba64db",
+    "chunkIndex": 0,
+    "chunkBytes": 4,
+    "totalChunks": 1,
+    "totalBytes": 4,
+    "expectedChunkIndex": 1
+  }
+}
+```
+
+**3. Send two more synthetic bytes using the expected index.**
+
+```json
+{
+  "event": "audio:chunk",
+  "data": {
+    "sessionId": "b134a8e8-939e-404e-880a-dd41f4ba64db",
+    "chunkIndex": 1,
+    "audioBase64": "//8="
+  }
+}
+```
+
+Expect `audio:ack` with `chunkBytes: 2`, `totalChunks: 2`, `totalBytes: 6`
+and `expectedChunkIndex: 2`. Resending index 1 produces `DUPLICATE_CHUNK`.
+Sending index 3 produces `OUT_OF_ORDER_CHUNK`. Neither changes the totals.
+
+**4. Stop the session.**
+
+```json
+{
+  "event": "audio:stop",
+  "data": { "sessionId": "b134a8e8-939e-404e-880a-dd41f4ba64db" }
+}
+```
+
+The duration varies. This example comes from the local two-client test.
+
+```json
+{
+  "event": "audio:stopped",
+  "data": {
+    "success": true,
+    "sessionId": "b134a8e8-939e-404e-880a-dd41f4ba64db",
+    "status": "STOPPED",
+    "durationMs": 11,
+    "totalChunks": 2,
+    "totalBytes": 6
+  }
+}
+```
+
+### Chunk limits and errors
+
+Both limits are optional development settings in `.env`. Restart the server
+after changes. Set positive integers up to 1 MiB. Allow at least
+`4 × ceil(decoded limit / 3) + 160` bytes for the message limit to fit
+Base64 and compact JSON. Extra whitespace counts toward the message limit.
+
+| Setting | Default | If exceeded |
+| --- | --- | --- |
+| `WS_MAX_MESSAGE_BYTES` | 16384 | The WebSocket closes with code `1009`. Reconnect and start a new session. |
+| `WS_MAX_AUDIO_CHUNK_BYTES` | 12000 | An in-limit message returns `CHUNK_TOO_LARGE`. Send a smaller chunk at the same index. |
+
+Encode each chunk independently as nonempty standard Base64 with correct
+padding. Whitespace, URL-safe characters, data URL prefixes and noncanonical
+encodings return `INVALID_BASE64`. Supply `chunkIndex` as a non-negative safe
+integer. Index errors include `data.expectedChunkIndex` so the sender can
+resume. A disconnect discards all session counters.
+
+## Phase 2.3 local audio replay
+
+Use synthetic fixtures only. Start the API with `NODE_ENV=development` and
+`PORT=3000` in `.env` using `npm run start:dev`. If an older configuration
+sets `WS_MAX_AUDIO_CHUNK_BYTES=8192`, change it to `12000` and restart the
+server. A full chunk uses 12,000 PCM bytes and 16,000 Base64 characters.
+The default 16,384-byte message limit includes room for the JSON envelope.
+
+In a second terminal run the bundled five-second WAV tone or the one-second
+MP3 silence fixture with Node.js 24.2+.
+
+```bash
+npm run test:audio-stream -- ./test/fixtures/sample-audio.wav
+npm run test:audio-stream -- ./test/fixtures/silence.mp3
+```
+
+WAV input must contain mono 24,000 Hz signed 16-bit little-endian PCM.
+For `.mp3` files the bundled FFmpeg decodes, downmixes and resamples locally
+to the same format in memory. MP3 decoding has a 30-second timeout and a
+30-minute decoded audio limit. The original file stays unchanged.
+
+The client connects to `ws://127.0.0.1:3000/realtime-transcription`, starts
+one session, and sends only the PCM samples. It sends a Base64 chunk
+every 250 ms, with a shorter final chunk if needed. It waits for each ACK,
+checks the counters and session ID, and verifies the stop response. The
+five-second run should report 20 ACKs and 240,000 PCM bytes.
+
+Generate longer tones once, then replay them as often as needed. The generator
+refuses to overwrite an existing file.
+
+```bash
+node scripts/generate-audio-fixture.ts 30 ./test/fixtures/tone-30.wav
+node scripts/generate-audio-fixture.ts 60 ./test/fixtures/tone-60.wav
+npm run test:audio-stream -- ./test/fixtures/tone-30.wav
+npm run test:audio-stream -- ./test/fixtures/tone-60.wav
+```
+
+Expect 120 ACKs and 1,440,000 bytes for 30 seconds, or 240 ACKs and
+2,880,000 bytes for 60 seconds. Streaming duration runs from session start
+through the final ACK. Slow ACKs can extend playback. See the retry policy
+below for interruptions. Protocol failures and exhausted retries exit nonzero.
+
+## Phase 2.4 reliability and concurrent replay
+
+See the [local run results](docs/realtime-audio-reliability.md) for the measured
+latency, CPU, memory and error rates for each scenario.
+
+Run the isolated suite from the project root. It starts the real development
+gateway on a temporary loopback port with the same WebSocket adapter settings.
+It needs no running API, database or credentials. Only the test application
+injects delays, lost ACKs and disconnects. A fault scenario passes when the
+client detects the intended failure and the gateway releases every session.
+
+```bash
+npm run test:audio-reliability
+npm run test:audio-reliability -- -t early-stop
+npm run test:audio-reliability -- -t reconnect
+npm run test:audio-reliability -- -t "slow-500$"
+npm run test:audio-reliability -- -t "concurrent-50$"
+```
+
+Use the Vitest `-t` name filter. The final `$` selects an exact suffix.
+
+| Scenario | What the suite checks |
+| --- | --- |
+| `early-stop`, `early-drain` | Cut a 60 s fixture at 20 s, or stop with one pending ACK and one queued chunk. Drain captured samples and reject late writes and duplicate stops. |
+| `disconnect`, `reconnect`, `retry-limit` | Drop the connection before ACK 2. Check peer isolation, a full restart with a fresh ID, and bounded retry exhaustion. |
+| `ack-timeout`, `queue-overflow` | Withhold an ACK, or keep producing while a one-slot queue is full. Account for unsent and unacknowledged chunks. |
+| `slow-100`, `slow-250`, `slow-500`, `slow-1000`, `slow-2000` | Delay each of five ACKs by the named milliseconds. Check order, latency, queue bounds and totals. |
+| `concurrent-1`, `concurrent-5`, `concurrent-10`, `concurrent-25`, `concurrent-50` | Run 12 chunks per client with distinct synthetic sample values and lengths. Check actual bytes, UUIDs, ownership, counters and cleanup. |
+
+Reports include peak active sessions and remaining sessions before teardown.
+ACK statistics include valid ACKs across all attempts. Missing ACKs include
+requests in flight at interruption. Error rate is failed attempts divided
+by all attempts, including injected faults. CPU is process CPU time divided
+by wall time (100% equals one logical CPU). RSS is sampled every 25 ms
+plus the start and end. These measurements include the Vitest worker,
+gateway, fault injection and clients in one process. They describe short
+local runs and cannot establish production capacity or long-term memory use.
+
+### Replay controls
+
+For a manual early stop against the running development API, generate the
+60-second fixture above and run the following command.
+
+```bash
+npm run test:audio-stream -- ./test/fixtures/tone-60.wav --stop-after-ms=20000
+```
+
+The stop timer starts when capture begins. The client freezes capture and
+drains only chunks already produced before sending `audio:stop`. One chunk
+can be in flight in addition to the queue. The file producer pauses when the
+queue fills, resumes when space opens and monitors WebSocket buffered bytes.
+The queue holds offsets into the in-memory source. Oversized or malformed
+messages still follow the development gateway limits. Invalid frames return
+`INVALID_MESSAGE`. Stopped, stale and foreign IDs return `SESSION_NOT_FOUND`.
+
+Set these environment variables in the invoking shell. The scripts do not
+load application credentials. Use defaults for the full fault suite so
+the configured timeouts permit the intentional two-second delay and the
+reconnect scenario has a retry available.
+
+| Setting | Default | Allowed |
+| --- | ---: | --- |
+| `AUDIO_MAX_RETRIES` | 2 | 0–5 additional attempts |
+| `AUDIO_CONNECT_TIMEOUT_MS` | 5000 | 100–30000 ms |
+| `AUDIO_ACK_TIMEOUT_MS` | 5000 | 100–30000 ms |
+| `AUDIO_QUEUE_SIZE` | 2 | 1–64 waiting chunks |
+
+On `CONNECTION_INTERRUPTED`, `CONNECT_TIMEOUT` or `ACK_TIMEOUT`, the file
+client retries with exponential backoff starting at 100 ms plus jitter.
+Each retry opens a fresh socket, checks rejection of the previous session ID
+when available, and replays **from chunk zero**. Previously accepted samples
+may be repeated in a new session. Each attempt reports its own outcome.
+Rejected messages, invalid counters, `QUEUE_OVERFLOW` and
+`BACKPRESSURE_TIMEOUT` stop immediately.
+
+## Phase 2.5 live microphone test
+
+With the development server running, open [the local microphone test](http://localhost:3000/audio-test/).
+Use only non-sensitive test speech. Select **Start recording**, allow access,
+wait for **Recording**, then select **Stop recording** to verify the final
+chunk and byte totals. Live sessions fail explicitly on interruption or
+queue overflow. Start a fresh recording to try again.
+
+See the [microphone testing guide](docs/microphone-test.md) for manual
+duration checks, fault simulations, browser requirements and automated tests.
 
 ## Compile and run the project
 

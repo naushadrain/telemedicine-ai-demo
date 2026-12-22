@@ -3,7 +3,7 @@ import { WsAdapter } from '@nestjs/platform-ws';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AudioModule } from './modules/audio/audio.module.js';
 import { TranscriptionModule } from './modules/transcription/transcription.module.js';
-import { parseRealtimeMessage } from './modules/realtime-transcription/realtime-transcription.gateway.js';
+import { realtimeAdapterOptions } from './modules/realtime-transcription/realtime-transcription.gateway.js';
 import { AppModule, ObserveInstrument } from './app.module.js';
 
 async function bootstrap() {
@@ -12,9 +12,7 @@ async function bootstrap() {
   });
   app.enableShutdownHooks();
   if (process.env.NODE_ENV === 'development') {
-    app.useWebSocketAdapter(
-      new WsAdapter(app, { messageParser: parseRealtimeMessage }),
-    );
+    app.useWebSocketAdapter(new WsAdapter(app, realtimeAdapterOptions));
     const config = new DocumentBuilder()
       .setTitle('Recording and transcription API')
       .setDescription(

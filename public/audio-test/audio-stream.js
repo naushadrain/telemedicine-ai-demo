@@ -1,0 +1,240 @@
+import { CHUNK_BYTES, MAX_PENDING } from './pcm.js';
+
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function counters() {
+  return {
+    sent: 0,
+    ack: 0,
+    sentBytes: 0,
+    ackBytes: 0,
+    queue: 0,
+    peakQueue: 0,
+    average: 0,
+    maximum: 0,
+    missing: 0,
+    duplicates: 0,
+    unexpected: 0,
+    captured: 0,
+    capturedBytes: 0,
+    sessionId: '',
+  };
+}
+
+// One instance owns one socket. Microphone capture cannot rewind or retry.
+export class AudioStream {
+  constructor(socket, hooks) {
+    this.socket = socket;
+    this.hooks = hooks;
+    this.stats = counters();
+    this.queue = [];
+    this.phase = 'connecting';
+    socket.onmessage = ({ data }) => this.receive(data);
+    socket.onerror = () => this.finish('SOCKET_ERROR');
+    socket.onclose = () => this.finish('DISCONNECTED');
+    this.wait('CONNECT_TIMEOUT');
+  }
+
+  wait(code) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.finish(code), 5000);
+  }
+
+  send(event, data, timeout) {
+    try {
+      if (this.socket.readyState !== 1) return this.finish('DISCONNECTED');
+      this.socket.send(JSON.stringify({ event, data }));
+      this.wait(timeout);
+    } catch {
+      this.finish('SOCKET_ERROR');
+    }
+  }
+
+  receive(frame) {
+    if (this.phase === 'closed') return;
+    let message;
+    try {
+      message = JSON.parse(frame);
+    } catch {
+      return this.finish('INVALID_MESSAGE');
+    }
+    const { event, data } = message ?? {};
+    if (event === 'error') {
+      const code = [
+        'SESSION_ALREADY_ACTIVE',
+        'INVALID_SESSION_ID',
+        'SESSION_NOT_FOUND',
+        'INVALID_BASE64',
+        'INVALID_CHUNK_INDEX',
+        'DUPLICATE_CHUNK',
+        'OUT_OF_ORDER_CHUNK',
+        'CHUNK_TOO_LARGE',
+      ].includes(data?.code)
+        ? data.code
+        : 'SERVER_REJECTED';
+      return this.finish(code);
+    }
+    const s = this.stats;
+    if (event === 'audio:ack') return this.acknowledge(data);
+    if (data?.success !== true) return this.finish('INVALID_MESSAGE');
+    if (event === 'connected' && this.phase === 'connecting') {
+      this.phase = 'starting';
+      this.send('audio:start', {}, 'START_TIMEOUT');
+    } else if (event === 'audio:started' && this.phase === 'starting') {
+      if (
+        data.status !== 'ACTIVE' ||
+        typeof data.sessionId !== 'string' ||
+        !uuid.test(data.sessionId)
+      ) {
+        return this.finish('INVALID_SESSION_ID');
+      }
+      clearTimeout(this.timer);
+      this.phase = 'active';
+      s.sessionId = data.sessionId;
+      this.hooks.started();
+    } else if (event === 'audio:stopped' && this.phase === 'stopping') {
+      if (
+        data.status !== 'STOPPED' ||
+        data.sessionId !== s.sessionId ||
+        data.totalChunks !== s.ack ||
+        data.totalBytes !== s.ackBytes ||
+        s.ackBytes !== s.capturedBytes ||
+        s.ack !== s.captured
+      ) {
+        return this.finish('STOP_MISMATCH');
+      }
+      this.finish(s.ack ? '' : 'NO_AUDIO');
+    } else {
+      this.finish('INVALID_MESSAGE');
+    }
+  }
+
+  enqueue(buffer, index) {
+    const s = this.stats;
+    if (
+      this.phase !== 'active' ||
+      !(buffer instanceof ArrayBuffer) ||
+      !buffer.byteLength ||
+      buffer.byteLength > CHUNK_BYTES ||
+      buffer.byteLength % 2 ||
+      index !== s.captured ||
+      s.capturedBytes !== index * CHUNK_BYTES
+    ) {
+      return this.finish('CAPTURE_INTERRUPTED');
+    }
+    if (s.captured - s.ack >= MAX_PENDING) return this.finish('QUEUE_OVERFLOW');
+    this.queue.push(buffer);
+    s.captured++;
+    s.capturedBytes += buffer.byteLength;
+    this.pump();
+    this.update();
+  }
+
+  flushed(chunks, bytes) {
+    if (
+      this.phase !== 'active' ||
+      chunks !== this.stats.captured ||
+      bytes !== this.stats.capturedBytes
+    ) {
+      return this.finish('CAPTURE_INTERRUPTED');
+    }
+    this.phase = 'draining';
+    this.drainTimer = setTimeout(() => this.finish('DRAIN_TIMEOUT'), 15000);
+    this.pump();
+  }
+
+  pump() {
+    if (this.phase === 'closed' || this.pending || this.retry) return;
+    const s = this.stats;
+    if (this.queue.length === 0) {
+      if (this.phase === 'draining') {
+        clearTimeout(this.drainTimer);
+        this.phase = 'stopping';
+        this.send('audio:stop', { sessionId: s.sessionId }, 'STOP_TIMEOUT');
+      }
+      return;
+    }
+    if (this.socket.bufferedAmount > 0) {
+      if (!this.blocked) {
+        this.blocked = true;
+        this.wait('BACKPRESSURE_TIMEOUT');
+      }
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        this.pump();
+      }, 20);
+      return;
+    }
+    this.blocked = false;
+    const chunk = this.queue.shift();
+    const audioBase64 = btoa(String.fromCharCode(...new Uint8Array(chunk)));
+    const chunkIndex = s.sent++;
+    s.sentBytes += chunk.byteLength;
+    this.pending = { bytes: chunk.byteLength, at: performance.now() };
+    this.send(
+      'audio:chunk',
+      { sessionId: s.sessionId, chunkIndex, audioBase64 },
+      'ACK_TIMEOUT',
+    );
+  }
+
+  acknowledge(data) {
+    const s = this.stats;
+    if (
+      data?.sessionId === s.sessionId &&
+      Number.isSafeInteger(data.chunkIndex) &&
+      data.chunkIndex >= 0 &&
+      data.chunkIndex < s.ack
+    ) {
+      s.duplicates++;
+      return this.finish('DUPLICATE_ACK');
+    }
+    if (
+      !this.pending ||
+      data?.success !== true ||
+      data.sessionId !== s.sessionId ||
+      data.chunkIndex !== s.ack ||
+      data.chunkBytes !== this.pending.bytes ||
+      data.totalChunks !== s.sent ||
+      data.totalBytes !== s.sentBytes ||
+      data.expectedChunkIndex !== s.sent
+    ) {
+      s.unexpected++;
+      return this.finish('INVALID_ACK');
+    }
+    clearTimeout(this.timer);
+    const latency = performance.now() - this.pending.at;
+    this.pending = undefined;
+    s.ack++;
+    s.ackBytes = s.sentBytes;
+    s.average += (latency - s.average) / s.ack;
+    s.maximum = Math.max(s.maximum, latency);
+    this.hooks.ack();
+    this.pump();
+    this.update();
+  }
+
+  update() {
+    if (this.phase === 'closed') return;
+    const s = this.stats;
+    s.queue = this.queue.length;
+    s.peakQueue = Math.max(s.peakQueue, s.queue);
+    this.hooks.change(s);
+  }
+
+  finish(code) {
+    if (this.phase === 'closed') return;
+    this.phase = 'closed';
+    clearTimeout(this.timer);
+    clearTimeout(this.drainTimer);
+    clearTimeout(this.retry);
+    this.stats.missing = this.stats.sent - this.stats.ack;
+    this.stats.queue = this.queue.length;
+    this.queue.length = 0;
+    this.pending = undefined;
+    this.socket.onclose = this.socket.onerror = this.socket.onmessage = null;
+    this.socket.close();
+    this.hooks.done(code, this.stats);
+  }
+}

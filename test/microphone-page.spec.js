@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+let elements, getUserMedia, stopTrack, closeContext, socket, port;
+const pages = new EventTarget();
+const sessionId = '8f44bded-7d6e-45e5-aabd-ed977f2e9d01';
+
+beforeEach(async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const pen = {
+    clearRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+  };
+  elements = new Map();
+  const getElementById = (id) => {
+    if (!elements.has(id))
+      elements.set(id, {
+        dataset: {},
+        firstChild: {},
+        lastChild: {},
+        clientWidth: 20,
+        clientHeight: 12,
+        width: 20,
+        height: 12,
+        getContext: () => pen,
+      });
+    return elements.get(id);
+  };
+  vi.stubGlobal('document', { getElementById });
+  vi.stubGlobal('window', {
+    isSecureContext: true,
+    AudioContext: true,
+    AudioWorkletNode: true,
+    addEventListener: (event, fn) =>
+      pages.addEventListener(event, fn, { once: true }),
+  });
+  vi.stubGlobal('devicePixelRatio', 1);
+  vi.stubGlobal('location', { host: 'localhost:3000' });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+    },
+  );
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    vi.fn(() => 1),
+  );
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const track = new EventTarget();
+  stopTrack = vi.fn();
+  Object.assign(track, { stop: stopTrack, readyState: 'live', muted: false });
+  getUserMedia = vi.fn(async () => ({
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  }));
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+  closeContext = vi.fn(async () => {});
+  class GraphNode {
+    connect(target) {
+      return target;
+    }
+    disconnect() {}
+    getFloatTimeDomainData() {}
+  }
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      state = 'running';
+      sampleRate = 44100;
+      resume = async () => {};
+      close = closeContext;
+      audioWorklet = { addModule: async () => {} };
+      createMediaStreamSource() {
+        return new GraphNode();
+      }
+      createAnalyser() {
+        return new GraphNode();
+      }
+    },
+  );
+  port = { postMessage: vi.fn(), close: vi.fn() };
+  vi.stubGlobal(
+    'AudioWorkletNode',
+    class extends GraphNode {
+      port = port;
+    },
+  );
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      constructor() {
+        socket = this;
+      }
+      readyState = 1;
+      bufferedAmount = 0;
+      send = vi.fn();
+      close = vi.fn();
+    },
+  );
+  socket = undefined;
+  await import('../public/audio-test/audio-test.js');
+});
+
+afterEach(() => {
+  pages.dispatchEvent(new Event('pagehide'));
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function click(id) {
+  elements.get(id).onclick();
+}
+function reply(event, data = {}) {
+  socket.onmessage({
+    data: JSON.stringify({
+      event,
+      data: { success: true, sessionId, ...data },
+    }),
+  });
+}
+async function begin() {
+  click('start');
+  click('start');
+  await vi.advanceTimersByTimeAsync(0);
+  reply('connected');
+  reply('audio:started', { status: 'ACTIVE' });
+  port.onmessage({ data: { type: 'ready' } });
+  expect(elements.get('state').textContent).toBe('Recording');
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+}
+
+it.each([
+  ['NotAllowedError', 'Denied'],
+  ['NotFoundError', 'Unavailable'],
+])('handles %s before opening the socket', async (name, status) => {
+  getUserMedia.mockRejectedValueOnce({ name });
+  expect(getUserMedia).not.toHaveBeenCalled();
+  click('start');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(elements.get('permission').textContent).toBe(status);
+  expect(elements.get('result').textContent).toBe('FAIL');
+  expect(socket).toBeUndefined();
+  expect(closeContext).toHaveBeenCalledTimes(1);
+});
+
+it('releases a permission grant that resolves after cancellation', async () => {
+  let grant;
+  getUserMedia.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        grant = resolve;
+      }),
+  );
+  click('start');
+  await vi.advanceTimersByTimeAsync(0);
+  click('stop');
+  grant({ getTracks: () => [{ stop: stopTrack }] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(socket).toBeUndefined();
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(closeContext).toHaveBeenCalledTimes(1);
+});
+
+it('stops once and waits for the final partial chunk and stop response', async () => {
+  await begin();
+  click('stop');
+  click('stop');
+  expect(port.postMessage).toHaveBeenCalledTimes(1);
+  port.onmessage({
+    data: { type: 'chunk', buffer: new ArrayBuffer(14), index: 0 },
+  });
+  port.onmessage({ data: { type: 'flushed', chunks: 1, bytes: 14 } });
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(socket.close).not.toHaveBeenCalled();
+  reply('audio:ack', {
+    chunkIndex: 0,
+    chunkBytes: 14,
+    totalBytes: 14,
+    totalChunks: 1,
+    expectedChunkIndex: 1,
+  });
+  expect(elements.get('result').textContent).toBe('Stopping');
+  reply('audio:stopped', { status: 'STOPPED', totalChunks: 1, totalBytes: 14 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(elements.get('result').textContent).toBe('PASS');
+  expect(elements.get('start').disabled).toBe(false);
+  expect(socket.close).toHaveBeenCalledTimes(1);
+  expect(port.close).toHaveBeenCalledTimes(1);
+  expect(closeContext).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['pagehide', 'disconnect', 'stall'])(
+  'cleans up and never reconnects on %s',
+  async (failure) => {
+    await begin();
+    const firstSocket = socket;
+    if (failure === 'pagehide') pages.dispatchEvent(new Event('pagehide'));
+    if (failure === 'disconnect') socket.onclose();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(elements.get('result').textContent).toBe('FAIL');
+    expect(socket).toBe(firstSocket);
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(port.close).toHaveBeenCalledTimes(1);
+    expect(closeContext).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);

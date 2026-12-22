@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Microphone test · Scribe</title>
+    <link rel="icon" href="/audio-test/icon.svg" />
+    <link rel="stylesheet" href="/audio-test/styles.css" />
+    <script type="module" src="/audio-test/audio-test.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M5 14v4m5-9v14m6-19v24m6-19v14m5-9v4" /></svg
+          >Scribe
+        </div>
+        <span class="divider"></span
+        ><span class="section">Developer tools</span>
+        <span class="local"
+          ><svg viewBox="0 0 24 24">
+            <path d="M12 3 4 6v6q0 6 8 9 8-3 8-9V6zM9 12l2 2 4-4" /></svg
+          >Local development</span
+        >
+      </div>
+    </header>
+    <main class="wrap">
+      <h1>Microphone test</h1>
+      <p class="intro">
+        Use non-sensitive test speech. Audio stays on this device and is
+        discarded after processing.
+      </p>
+      <div class="layout">
+        <section class="recorder" aria-label="Microphone controls">
+          <div class="row">
+            <span class="label"
+              ><svg viewBox="0 0 24 24">
+                <rect x="9" y="3" width="6" height="12" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6" /></svg
+              >Live input</span
+            >
+            <span id="state" class="badge" role="status">Idle</span>
+          </div>
+          <div id="timer" role="timer">00:00<span>.0</span></div>
+          <canvas id="wave" aria-label="Live microphone waveform"></canvas>
+          <div class="actions">
+            <button id="start">
+              <span class="circle"></span>Start recording
+            </button>
+            <button id="stop" disabled>
+              <span class="square"></span>Stop recording
+            </button>
+          </div>
+        </section>
+        <section class="card session">
+          <h2>Session details</h2>
+          <dl>
+            <div>
+              <dt>WebSocket</dt>
+              <dd id="socket" class="status">Disconnected</dd>
+            </div>
+            <div>
+              <dt>Microphone</dt>
+              <dd id="permission" class="status">Not requested</dd>
+            </div>
+            <div>
+              <dt>Input rate</dt>
+              <dd id="rate">—</dd>
+            </div>
+            <div>
+              <dt>Output</dt>
+              <dd>24 kHz · Mono · PCM16</dd>
+            </div>
+            <div>
+              <dt>Chunk interval</dt>
+              <dd>250 ms</dd>
+            </div>
+          </dl>
+          <div class="id">
+            <div>Session ID</div>
+            <code id="session">No active session</code>
+          </div>
+        </section>
+      </div>
+      <section class="card metrics">
+        <div class="row">
+          <h2>Stream metrics</h2>
+          <span id="queue">Queue 0 / 8</span>
+        </div>
+        <div class="columns">
+          <div>
+            <h3>
+              <svg viewBox="0 0 24 24">
+                <path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5" /></svg
+              >Sent
+            </h3>
+            <strong id="sent">0</strong> chunks
+            <p><b id="sentBytes">0</b> bytes</p>
+          </div>
+          <div>
+            <h3>
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m8 12 3 3 5-6" /></svg
+              >Acknowledged
+            </h3>
+            <strong id="ack">0</strong> chunks
+            <p><b id="ackBytes">0</b> bytes</p>
+          </div>
+          <div>
+            <h3>
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="13" r="8" />
+                <path d="M12 13l3-4M10 2h4m4 4 2-2" /></svg
+              >ACK latency
+            </h3>
+            <strong id="average">—</strong> ms avg
+            <p><b id="maximum">—</b> ms max</p>
+          </div>
+          <div>
+            <h3>
+              <svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></svg
+              >ACK integrity
+            </h3>
+            <strong id="missing">0</strong> missing
+            <p>
+              <b id="duplicates">0</b> duplicate ·
+              <b id="unexpected">0</b> unexpected
+            </p>
+          </div>
+        </div>
+      </section>
+      <div id="report" role="status" aria-live="polite">
+        <strong id="result">Ready</strong
+        ><span id="message">Start recording to request microphone access.</span>
+      </div>
+    </main>
+  </body>
+</html>
