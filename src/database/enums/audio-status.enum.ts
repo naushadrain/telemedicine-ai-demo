@@ -1,0 +1,7 @@
+export enum AudioStatus {
+  PENDING = 'PENDING',
+  STREAMING = 'STREAMING',
+  UPLOADING = 'UPLOADING',
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+}

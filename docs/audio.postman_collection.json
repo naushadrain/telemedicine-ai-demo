@@ -1,0 +1,139 @@
+{
+  "info": {
+    "name": "Medical Scribe - local synthetic audio",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use only with isolated local development and synthetic data. Use No Auth. Choose test/fixtures/silence.wav in the upload request."
+  },
+  "auth": { "type": "noauth" },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000/api/audio"
+    },
+    {
+      "key": "consultationId",
+      "value": ""
+    },
+    {
+      "key": "audioId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Upload synthetic audio",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/upload",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "consultationId",
+              "value": "{{consultationId}}",
+              "type": "text"
+            },
+            {
+              "key": "speakerType",
+              "value": "MIXED",
+              "type": "text"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": "test/fixtures/silence.wav"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Recording stored', () => {",
+              "  pm.response.to.have.status(201);",
+              "  const data = pm.response.json().data;",
+              "  pm.expect(data.status).to.equal('COMPLETED');",
+              "  pm.collectionVariables.set('audioId', data.id);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Recording details",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/{{audioId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeded', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Upload status",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/{{audioId}}/status"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeded', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Playback URL",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/{{audioId}}/playback"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeded', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Consultation recordings",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/consultation/{{consultationId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeded', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

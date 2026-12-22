@@ -1,0 +1,9 @@
+export enum PrescriptionStatus {
+  PENDING = 'PENDING',
+  GENERATING = 'GENERATING',
+  DRAFT = 'DRAFT',
+  UNDER_REVIEW = 'UNDER_REVIEW',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  FAILED = 'FAILED',
+}

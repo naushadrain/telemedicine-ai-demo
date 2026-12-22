@@ -7,7 +7,7 @@ try {
     logger: false,
   });
   await app.close();
-  console.log('SUCCESS - Neon PostgreSQL responded to SELECT 1.');
+  console.log('SUCCESS - PostgreSQL responded to SELECT 1.');
 } catch (error) {
   console.error(
     'FAILED -',
