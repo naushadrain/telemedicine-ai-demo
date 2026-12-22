@@ -1,4 +1,4 @@
-import { WebSocket } from 'ws';
+﻿import { WebSocket } from 'ws';
 import { realtimeLimits } from './realtime-transcription.config.js';
 import { RealtimeTranscriptionGateway } from './realtime-transcription.gateway.js';
 
@@ -7,11 +7,11 @@ describe('Realtime audio session lifecycle', () => {
     vi.useRealTimers();
   });
 
-  it('measures elapsed milliseconds independently of changes to system time', () => {
+  it('measures elapsed milliseconds independently of changes to system time', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] });
     const gateway = new RealtimeTranscriptionGateway();
     const client = { readyState: WebSocket.OPEN } as WebSocket;
-    const { data } = gateway.startAudio(client);
+    const { data } = await gateway.startAudio(client);
     if (!('sessionId' in data)) throw new Error('Session did not start');
     vi.advanceTimersByTime(1234);
     vi.setSystemTime(new Date('2000-01-01T00:00:00Z'));
@@ -21,26 +21,26 @@ describe('Realtime audio session lifecycle', () => {
     });
   });
 
-  it('removes the session for the original socket immediately on disconnect', () => {
+  it('removes the session for the original socket immediately on disconnect', async () => {
     const gateway = new RealtimeTranscriptionGateway();
     const client = { readyState: WebSocket.OPEN } as WebSocket;
-    const { data } = gateway.startAudio(client);
+    const { data } = await gateway.startAudio(client);
     if (!('sessionId' in data)) throw new Error('Session did not start');
     const chunk = {
       sessionId: data.sessionId,
       chunkIndex: 0,
       audioBase64: 'AAAA',
     };
-    expect(gateway.audioChunk(client, chunk).event).toBe('audio:ack');
+    expect((await gateway.audioChunk(client, chunk)).event).toBe('audio:ack');
     gateway.handleDisconnect(client);
     gateway.handleDisconnect(client);
     expect(gateway.activeSessionCount).toBe(0);
     expect(
-      gateway.startAudio({ readyState: WebSocket.CLOSED } as WebSocket),
+      await gateway.startAudio({ readyState: WebSocket.CLOSED } as WebSocket),
     ).toMatchObject({
       data: { code: 'CONNECTION_CLOSED' },
     });
-    expect(gateway.audioChunk(client, chunk)).toMatchObject({
+    expect(await gateway.audioChunk(client, chunk)).toMatchObject({
       event: 'error',
       data: { code: 'SESSION_NOT_FOUND' },
     });

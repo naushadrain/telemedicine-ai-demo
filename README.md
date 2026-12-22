@@ -163,7 +163,8 @@ are restricted to isolated development until the project has user authentication
 Use a separate local database, a private test bucket and synthetic recordings
 only. Keep the development server off shared networks, tunnels and proxies.
 Development binds to `127.0.0.1`. Outside development all audio routes return 403.
-Local clients can access all recordings by ID without login or ownership checks.
+Local clients can access legacy audio uploads by ID without login or ownership checks.
+The separate live recording API requires a signed browser profile cookie.
 
 | Variable | Value |
 | --- | --- |
@@ -663,13 +664,15 @@ may be repeated in a new session. Each attempt reports its own outcome.
 Rejected messages, invalid counters, `QUEUE_OVERFLOW` and
 `BACKPRESSURE_TIMEOUT` stop immediately.
 
-## Phase 2.5 live microphone test
+## Phase 2.6 live microphone storage and playback
 
-With the development server running, open [the local microphone test](http://localhost:3000/audio-test/).
-Use only non-sensitive test speech. Select **Start recording**, allow access,
-wait for **Recording**, then select **Stop recording** to verify the final
-chunk and byte totals. Live sessions fail explicitly on interruption or
-queue overflow. Start a fresh recording to try again.
+Configure a private development bucket and apply the [recordings migration](docs/recordings.md)
+before opening [the microphone page](http://localhost:3000/audio-test/).
+Use only non-sensitive test speech. Check the consent box, start recording,
+allow microphone access and wait for **Recording**. Stop to finalize the WAV.
+Wait for **PASS** and play the recording from history. An ACK confirms transport
+and a temporary file write. Only **COMPLETED** confirms storage and metadata.
+Earlier WebSocket examples without `persist: true` still exercise transport only.
 
 See the [microphone testing guide](docs/microphone-test.md) for manual
 duration checks, fault simulations, browser requirements and automated tests.

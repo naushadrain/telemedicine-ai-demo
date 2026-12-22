@@ -124,6 +124,73 @@ describe('Wasabi storage', () => {
     );
   });
 
+  it('uploads an encrypted private WAV once and checks its metadata on retry', async () => {
+    const info = { size: 32044, md5: 'test-md5', checksum: 'test-sha256' };
+    const signal = AbortSignal.timeout(2000);
+    const send = vi
+      .spyOn(S3Client.prototype, 'send')
+      .mockRejectedValueOnce(
+        new NotFound({
+          $metadata: { httpStatusCode: 404 },
+          message: 'missing',
+        }),
+      )
+      .mockResolvedValueOnce(undefined)
+      .mockImplementation(async () => ({
+        ContentLength: info.size,
+        ContentType: 'audio/wav',
+        Metadata: { sha256: info.checksum },
+      }));
+    await storage.uploadRecording(
+      key,
+      'test/fixtures/silence.wav',
+      info,
+      signal,
+    );
+    await storage.uploadRecording(
+      key,
+      'test/fixtures/silence.wav',
+      info,
+      signal,
+    );
+    const puts = send.mock.calls.filter(
+      ([cmd]) => cmd instanceof PutObjectCommand,
+    );
+    expect(puts).toHaveLength(1);
+    expect(puts[0][0].input).toMatchObject({
+      Key: key,
+      ContentType: 'audio/wav',
+      ContentLength: 32044,
+      ContentMD5: info.md5,
+      Metadata: { sha256: info.checksum },
+      IfNoneMatch: '*',
+      ACL: 'private',
+      ServerSideEncryption: 'AES256',
+    });
+  });
+
+  it('never overwrites a conflicting object and bounds storage attempts', async () => {
+    const send = vi
+      .spyOn(S3Client.prototype, 'send')
+      .mockImplementation(async () => ({
+        ContentLength: 1,
+        ContentType: 'audio/wav',
+        Metadata: { sha256: 'wrong' },
+      }));
+    await expect(
+      storage.uploadRecording(
+        key,
+        'test/fixtures/silence.wav',
+        { size: 32044, md5: 'test', checksum: 'expected' },
+        AbortSignal.timeout(2000),
+      ),
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(
+      send.mock.calls.every(([cmd]) => cmd instanceof HeadObjectCommand),
+    ).toBe(true);
+  });
+
   it('streams bounded downloads, including when there is no content length', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'test-audio-download-'));
     try {

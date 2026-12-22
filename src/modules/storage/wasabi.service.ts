@@ -136,8 +136,81 @@ export class WasabiService implements OnModuleDestroy {
     }
   }
 
-  async playback(key: string) {
-    const expiresIn = this.config.expiry;
+  // A stable key plus a conditional PUT makes retries safe even after a
+  // lost response. A matching HEAD also reconciles a failed database commit.
+  async recordingExists(
+    key: string,
+    size: number,
+    checksum: string,
+    signal: AbortSignal,
+  ) {
+    try {
+      const head = await this.client.send(
+        new HeadObjectCommand(this.object(key)),
+        { abortSignal: signal },
+      );
+      if (
+        head.ContentLength !== size ||
+        head.Metadata?.sha256 !== checksum ||
+        head.ContentType !== 'audio/wav'
+      ) {
+        throw new Error('Stored recording did not match.');
+      }
+      return true;
+    } catch (error) {
+      if (
+        error instanceof S3ServiceException &&
+        error.$metadata.httpStatusCode === 404
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  async uploadRecording(
+    key: string,
+    path: string,
+    info: { size: number; checksum: string; md5: string },
+    signal: AbortSignal,
+  ) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (await this.recordingExists(key, info.size, info.checksum, signal))
+          return;
+        const body = createReadStream(path, { signal });
+        try {
+          await this.client.send(
+            new PutObjectCommand({
+              ...this.object(key),
+              Body: body,
+              ContentLength: info.size,
+              ContentMD5: info.md5,
+              Metadata: { sha256: info.checksum },
+              IfNoneMatch: '*',
+              ContentType: 'audio/wav',
+              ACL: 'private',
+              ServerSideEncryption: 'AES256',
+              CacheControl: 'private, no-store',
+            }),
+            { abortSignal: signal },
+          );
+        } finally {
+          body.destroy();
+        }
+        if (await this.recordingExists(key, info.size, info.checksum, signal))
+          return;
+      } catch {
+        if (signal.aborted)
+          throw new GatewayTimeoutException('Recording upload timed out.');
+      }
+    }
+    throw new ServiceUnavailableException(
+      'Recording upload could not be verified.',
+    );
+  }
+
+  async playback(key: string, maxExpiry = this.config.expiry) {
+    const expiresIn = Math.min(maxExpiry, this.config.expiry);
     try {
       const url = await getSignedUrl(
         this.client,

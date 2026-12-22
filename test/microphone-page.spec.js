@@ -19,6 +19,7 @@ beforeEach(async () => {
     if (!elements.has(id))
       elements.set(id, {
         dataset: {},
+        click: vi.fn(),
         firstChild: {},
         lastChild: {},
         clientWidth: 20,
@@ -103,6 +104,8 @@ beforeEach(async () => {
   );
   socket = undefined;
   await import('../public/audio-test/audio-test.js');
+  elements.get('consent').checked = true;
+  elements.get('consent').onchange();
 });
 
 afterEach(() => {
@@ -118,7 +121,12 @@ function reply(event, data = {}) {
   socket.onmessage({
     data: JSON.stringify({
       event,
-      data: { success: true, sessionId, ...data },
+      data: {
+        success: true,
+        sessionId,
+        recordingId: 'b8240e11-3bcd-4479-a99e-f43bb69d90d7',
+        ...data,
+      },
     }),
   });
 }
@@ -127,7 +135,7 @@ async function begin() {
   click('start');
   await vi.advanceTimersByTimeAsync(0);
   reply('connected');
-  reply('audio:started', { status: 'ACTIVE' });
+  reply('audio:started', { status: 'ACTIVE', recordingStatus: 'RECORDING' });
   port.onmessage({ data: { type: 'ready' } });
   expect(elements.get('state').textContent).toBe('Recording');
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -145,6 +153,13 @@ it.each([
   expect(elements.get('result').textContent).toBe('FAIL');
   expect(socket).toBeUndefined();
   expect(closeContext).toHaveBeenCalledTimes(1);
+});
+
+it('requires explicit consent before prompting for input', async () => {
+  elements.get('consent').checked = false;
+  click('start');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getUserMedia).not.toHaveBeenCalled();
 });
 
 it('releases a permission grant that resolves after cancellation', async () => {
@@ -185,9 +200,15 @@ it('stops once and waits for the final partial chunk and stop response', async (
   });
   expect(elements.get('result').textContent).toBe('Stopping');
   reply('audio:stopped', { status: 'STOPPED', totalChunks: 1, totalBytes: 14 });
+  expect(elements.get('result').textContent).not.toBe('PASS');
+  reply('recording:processing', { status: 'PROCESSING' });
+  reply('recording:uploading', { status: 'UPLOADING' });
+  expect(elements.get('result').textContent).not.toBe('PASS');
+  reply('recording:completed', { status: 'COMPLETED' });
   await vi.advanceTimersByTimeAsync(0);
   expect(elements.get('result').textContent).toBe('PASS');
-  expect(elements.get('start').disabled).toBe(false);
+  expect(elements.get('start').disabled).toBe(true);
+  expect(elements.get('refresh').click).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledTimes(1);
   expect(port.close).toHaveBeenCalledTimes(1);
   expect(closeContext).toHaveBeenCalledTimes(1);

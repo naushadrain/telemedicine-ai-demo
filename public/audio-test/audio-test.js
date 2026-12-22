@@ -3,11 +3,24 @@ import { MAX_PENDING } from './pcm.js';
 
 const el = (id) => document.getElementById(id);
 const start = el('start');
+const consent = el('consent');
 const stop = el('stop');
 const canvas = el('wave');
 const pen = canvas.getContext('2d');
 const samples = new Float32Array(2048);
 const messages = {
+  RECORDINGS_MIGRATION_REQUIRED:
+    'The recordings table is missing. Check npm run migration:show, apply the pending recordings migration with npm run migration:run, then refresh and start again.',
+  DATABASE_UNAVAILABLE:
+    'Database write unconfirmed. Check the connection and recordings migration, then refresh history.',
+  STORAGE_UNAVAILABLE: 'Wasabi is not configured for recording.',
+  UPLOAD_FAILED:
+    'The private upload could not be verified. Check history for retry options.',
+  UPLOAD_TIMEOUT: 'Upload timed out. Check history before retrying.',
+  UNAUTHORIZED: 'Reload this page to renew your local session.',
+  SAVE_TIMEOUT:
+    'Storage confirmation timed out. Refresh history to check the final status.',
+  RECORDING_LIMIT: 'The configured recording limit was reached.',
   PERMISSION_DENIED:
     'Allow microphone access in browser settings, then start again.',
   NO_MIC:
@@ -142,6 +155,29 @@ function releaseInput(run) {
   draw();
 }
 
+function progress(status, id) {
+  el('recording').textContent = id || '—';
+  el('processing').textContent = status;
+  el('database').textContent =
+    {
+      RECORDING: 'Row created',
+      PROCESSING: 'Updating',
+      UPLOADING: 'Metadata saved',
+      COMPLETED: 'Committed',
+    }[status] || 'Waiting';
+  el('upload').textContent =
+    { UPLOADING: 'Uploading', COMPLETED: 'Verified' }[status] || 'Waiting';
+  if (status === 'PROCESSING' || status === 'UPLOADING') {
+    state('Saving');
+    report(
+      'Saving',
+      status === 'PROCESSING'
+        ? 'Transport complete. Finalizing the WAV file.'
+        : 'Uploading to private storage and verifying the object.',
+    );
+  }
+}
+
 function complete(run, code, stats) {
   if (current !== run) return;
   current = undefined;
@@ -162,6 +198,9 @@ function complete(run, code, stats) {
     ' bytes acknowledged · Peak queue ' +
     stats.peakQueue;
   if (code) {
+    el('processing').textContent = 'Unconfirmed';
+    el('database').textContent = 'Check history';
+    el('upload').textContent = 'Unconfirmed';
     report(
       'FAIL',
       code +
@@ -172,11 +211,14 @@ function complete(run, code, stats) {
         '.',
     );
   } else {
-    report('PASS', 'Session stopped. ' + summary + '.');
+    report('PASS', 'Recording saved. ' + summary + '.');
+    el('refresh').click();
   }
   const ready = () => {
     closing = false;
-    start.disabled = false;
+    consent.disabled = false;
+    consent.checked = false;
+    start.disabled = true;
   };
   if (run.context && run.context.state !== 'closed') {
     void run.context.close().then(ready, () => {
@@ -312,6 +354,8 @@ async function setup(run) {
       if (current === run) status('socket', 'Connected', true);
     };
     run.stream = new AudioStream(socket, {
+      persist: true,
+      progress,
       started: () => record(run),
       ack: () => {
         if (run.phase !== 'draining') run.node.port.postMessage('ack');
@@ -324,8 +368,13 @@ async function setup(run) {
   }
 }
 
+consent.onchange = () => {
+  start.disabled = !!current || closing || !consent.checked;
+};
 start.onclick = () => {
-  if (current || closing) return;
+  if (current || closing || !consent.checked) return;
+  consent.disabled = true;
+  progress('Starting');
   current = { phase: 'setup' };
   start.disabled = true;
   stop.disabled = false;

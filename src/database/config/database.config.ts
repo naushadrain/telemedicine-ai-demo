@@ -12,6 +12,7 @@ import {
 import { AudioSession } from '../entities/audio-session.entity.js';
 import { Consultation } from '../entities/consultation.entity.js';
 import { PrescriptionDraft } from '../entities/prescription-draft.entity.js';
+import { Recording } from '../entities/recording.entity.js';
 import { Transcript } from '../entities/transcript.entity.js';
 
 const logger = new Logger('DatabaseModule');
@@ -78,7 +79,13 @@ export function databaseOptions(config = new ConfigService()) {
   return {
     type: 'postgres',
     url: databaseUrl(config),
-    entities: [Consultation, AudioSession, Transcript, PrescriptionDraft],
+    entities: [
+      Consultation,
+      AudioSession,
+      Transcript,
+      PrescriptionDraft,
+      Recording,
+    ],
     autoLoadEntities: true,
     namingStrategy: new DatabaseNamingStrategy(),
     synchronize: false,

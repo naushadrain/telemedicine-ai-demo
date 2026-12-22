@@ -19,6 +19,7 @@ export function counters() {
     captured: 0,
     capturedBytes: 0,
     sessionId: '',
+    recordingId: '',
   };
 }
 
@@ -36,16 +37,19 @@ export class AudioStream {
     this.wait('CONNECT_TIMEOUT');
   }
 
-  wait(code) {
+  wait(code, timeout = 5000) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.finish(code), 5000);
+    this.timer = setTimeout(() => this.finish(code), timeout);
   }
 
   send(event, data, timeout) {
     try {
       if (this.socket.readyState !== 1) return this.finish('DISCONNECTED');
       this.socket.send(JSON.stringify({ event, data }));
-      this.wait(timeout);
+      this.wait(
+        timeout,
+        event === 'audio:start' && this.hooks.persist ? 20000 : 5000,
+      );
     } catch {
       this.finish('SOCKET_ERROR');
     }
@@ -70,6 +74,16 @@ export class AudioStream {
         'DUPLICATE_CHUNK',
         'OUT_OF_ORDER_CHUNK',
         'CHUNK_TOO_LARGE',
+        'UNAUTHORIZED',
+        'CONSENT_REQUIRED',
+        'RECORDING_BUSY',
+        'RECORDINGS_MIGRATION_REQUIRED',
+        'DATABASE_UNAVAILABLE',
+        'STORAGE_UNAVAILABLE',
+        'TEMP_UNAVAILABLE',
+        'TEMP_WRITE_FAILED',
+        'RECORDING_LIMIT',
+        'INVALID_PCM',
       ].includes(data?.code)
         ? data.code
         : 'SERVER_REJECTED';
@@ -77,10 +91,56 @@ export class AudioStream {
     }
     const s = this.stats;
     if (event === 'audio:ack') return this.acknowledge(data);
+    if (typeof event === 'string' && event.startsWith('recording:')) {
+      if (
+        !s.recordingId ||
+        data?.recordingId !== s.recordingId ||
+        data.sessionId !== s.sessionId
+      )
+        return this.finish('INVALID_MESSAGE');
+      if (event === 'recording:failed') {
+        const code = [
+          'DATABASE_UNAVAILABLE',
+          'UPLOAD_FAILED',
+          'UPLOAD_TIMEOUT',
+          'EMPTY_RECORDING',
+          'RECORDING_LIMIT',
+          'INVALID_WAV',
+        ].includes(data.code)
+          ? data.code
+          : 'RECORDING_FAILED';
+        return this.finish(code);
+      }
+      if (
+        this.phase !== 'saving' ||
+        data.success !== true ||
+        event !== 'recording:' + String(data.status).toLowerCase()
+      )
+        return this.finish('INVALID_MESSAGE');
+      if (data.status === 'COMPLETED') {
+        if (this.lastStatus !== 'UPLOADING')
+          return this.finish('INVALID_MESSAGE');
+        this.hooks.progress(data.status, s.recordingId);
+        return this.finish('');
+      }
+      if (
+        data.status !==
+          (this.lastStatus === 'PROCESSING' ? 'UPLOADING' : 'PROCESSING') ||
+        this.lastStatus === 'UPLOADING'
+      )
+        return this.finish('INVALID_MESSAGE');
+      this.lastStatus = data.status;
+      this.hooks.progress(data.status, s.recordingId);
+      return;
+    }
     if (data?.success !== true) return this.finish('INVALID_MESSAGE');
     if (event === 'connected' && this.phase === 'connecting') {
       this.phase = 'starting';
-      this.send('audio:start', {}, 'START_TIMEOUT');
+      this.send(
+        'audio:start',
+        this.hooks.persist ? { persist: true, consent: true } : {},
+        'START_TIMEOUT',
+      );
     } else if (event === 'audio:started' && this.phase === 'starting') {
       if (
         data.status !== 'ACTIVE' ||
@@ -92,6 +152,15 @@ export class AudioStream {
       clearTimeout(this.timer);
       this.phase = 'active';
       s.sessionId = data.sessionId;
+      if (this.hooks.persist) {
+        if (
+          !uuid.test(data.recordingId) ||
+          data.recordingStatus !== 'RECORDING'
+        )
+          return this.finish('RECORDING_FAILED');
+        s.recordingId = data.recordingId;
+        this.hooks.progress('RECORDING', s.recordingId);
+      }
       this.hooks.started();
     } else if (event === 'audio:stopped' && this.phase === 'stopping') {
       if (
@@ -104,7 +173,12 @@ export class AudioStream {
       ) {
         return this.finish('STOP_MISMATCH');
       }
-      this.finish(s.ack ? '' : 'NO_AUDIO');
+      if (this.hooks.persist) {
+        if (data.recordingId !== s.recordingId)
+          return this.finish('STOP_MISMATCH');
+        this.phase = 'saving';
+        this.wait('SAVE_TIMEOUT', 180000);
+      } else this.finish(s.ack ? '' : 'NO_AUDIO');
     } else {
       this.finish('INVALID_MESSAGE');
     }

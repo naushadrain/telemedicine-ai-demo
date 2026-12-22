@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, Inject, Optional } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -16,12 +16,20 @@ import {
   type VerifyClientCallbackAsync,
 } from 'ws';
 import { limits } from './realtime-transcription.config.js';
+import { isLocalDevelopmentRequest } from './local-request.js';
+import {
+  RecordingsService,
+  RecordingFailure,
+  type Capture,
+} from '../recordings/recordings.service.js';
 
 interface ActiveSession {
   sessionId: string;
   startTimeMs: number;
   totalChunks: number;
   totalBytes: number;
+  capture?: Capture;
+  deadline?: NodeJS.Timeout;
 }
 
 function sessionError(
@@ -40,7 +48,7 @@ function sessionError(
   };
 }
 
-function decodedChunkSize(value: unknown) {
+function decodedChunk(value: unknown) {
   if (typeof value !== 'string' || !value.length || value.length % 4 !== 0) {
     return sessionError(
       'INVALID_BASE64',
@@ -63,21 +71,7 @@ function decodedChunkSize(value: unknown) {
       'Use standard Base64 with correct padding and no whitespace.',
     );
   }
-  return bytes.length;
-}
-
-export function isLocalDevelopmentRequest(req: IncomingMessage) {
-  const { host, origin, forwarded } = req.headers;
-  return (
-    process.env.NODE_ENV === 'development' &&
-    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(
-      req.socket.remoteAddress ?? '',
-    ) &&
-    /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host ?? '') &&
-    (origin === undefined || origin === 'http://' + host) &&
-    forwarded === undefined &&
-    req.headers['x-forwarded-for'] === undefined
-  );
+  return bytes;
 }
 
 // Reject non-local requests before the HTTP connection is upgraded.
@@ -130,6 +124,12 @@ export class RealtimeTranscriptionGateway
 {
   private readonly logger = new Logger(RealtimeTranscriptionGateway.name);
   private readonly sessions = new WeakMap<WebSocket, ActiveSession>();
+  private readonly owners = new WeakMap<WebSocket, string>();
+  constructor(
+    @Optional()
+    @Inject(RecordingsService)
+    private readonly recordings?: RecordingsService,
+  ) {}
   private activeCount = 0;
 
   get activeSessionCount() {
@@ -137,10 +137,13 @@ export class RealtimeTranscriptionGateway
   }
 
   private release(client: WebSocket) {
+    clearTimeout(this.sessions.get(client)?.deadline);
     if (this.sessions.delete(client)) this.activeCount--;
   }
 
-  handleConnection(client: WebSocket) {
+  handleConnection(client: WebSocket, request?: IncomingMessage) {
+    const owner = this.recordings?.access.read(request);
+    if (owner) this.owners.set(client, owner);
     this.logger.log('Local WebSocket connected.');
     client.send(
       JSON.stringify({
@@ -161,12 +164,49 @@ export class RealtimeTranscriptionGateway
   }
 
   handleDisconnect(client: WebSocket) {
-    this.release(client);
+    this.owners.delete(client);
+    this.abort(client, 'DISCONNECTED');
     this.logger.log('Local WebSocket disconnected.');
   }
 
+  private abort(client: WebSocket, code: string) {
+    const capture = this.sessions.get(client)?.capture;
+    this.release(client);
+    if (capture)
+      void this.recordings!.finish(capture, undefined, code).catch(() => {});
+  }
+
+  private notify(
+    client: WebSocket,
+    capture: Capture,
+    status: string,
+    code?: string,
+  ) {
+    if (client.readyState !== Socket.OPEN) return;
+    const { id, sessionId } = capture.row;
+    client.send(
+      JSON.stringify({
+        event: 'recording:' + status.toLowerCase(),
+        data: {
+          sessionId,
+          recordingId: id,
+          status,
+          success: status !== 'FAILED',
+          code,
+        },
+      }),
+      (error) => {
+        if (error) client.terminate();
+      },
+    );
+  }
+
   @SubscribeMessage('audio:start')
-  startAudio(@ConnectedSocket() client: WebSocket) {
+  async startAudio(
+    @ConnectedSocket() client: WebSocket,
+    @MessageBody()
+    data?: { persist?: boolean; consent?: boolean; consultationId?: unknown },
+  ) {
     if (client.readyState !== Socket.OPEN) {
       return sessionError('CONNECTION_CLOSED', 'Connection is no longer open.');
     }
@@ -179,17 +219,75 @@ export class RealtimeTranscriptionGateway
 
     const sessionId = randomUUID();
     const startedAt = new Date().toISOString();
-    // Measure elapsed time independently of wall-clock adjustments.
-    this.sessions.set(client, {
+    let capture: Capture | undefined;
+    if (data?.persist === true) {
+      const owner = this.owners.get(client);
+      if (!this.recordings || !owner)
+        return sessionError(
+          'UNAUTHORIZED',
+          'Open the local microphone page first.',
+        );
+      if (data.consent !== true)
+        return sessionError(
+          'CONSENT_REQUIRED',
+          'Recording consent is required.',
+        );
+      try {
+        capture = await this.recordings.start(
+          owner,
+          sessionId,
+          data.consultationId,
+        );
+      } catch (error) {
+        return sessionError(
+          error instanceof RecordingFailure
+            ? error.code
+            : 'DATABASE_UNAVAILABLE',
+          'Recording could not start.',
+        );
+      }
+      if (client.readyState !== Socket.OPEN || !this.owners.has(client)) {
+        await this.recordings
+          .finish(capture, undefined, 'DISCONNECTED')
+          .catch(() => {});
+        return sessionError(
+          'CONNECTION_CLOSED',
+          'Connection closed during setup.',
+        );
+      }
+    }
+    const active: ActiveSession = {
       sessionId,
+      capture,
       startTimeMs: performance.now(),
       totalChunks: 0,
       totalBytes: 0,
-    });
+    };
+    if (capture) {
+      active.deadline = setTimeout(
+        () => {
+          if (this.sessions.get(client) !== active) return;
+          this.abort(client, 'RECORDING_LIMIT');
+          this.notify(client, capture, 'FAILED', 'RECORDING_LIMIT');
+        },
+        this.recordings!.access.maxSeconds * 1000 + 10000,
+      );
+      active.deadline.unref();
+    }
+    this.sessions.set(client, active);
     this.activeCount++;
     return {
       event: 'audio:started',
-      data: { success: true, sessionId, status: 'ACTIVE', startedAt },
+      data: {
+        success: true,
+        sessionId,
+        status: 'ACTIVE',
+        startedAt,
+        ...(capture && {
+          recordingId: capture.row.id,
+          recordingStatus: 'RECORDING',
+        }),
+      },
     };
   }
 
@@ -218,7 +316,7 @@ export class RealtimeTranscriptionGateway
   }
 
   @SubscribeMessage('audio:chunk')
-  audioChunk(
+  async audioChunk(
     @ConnectedSocket() client: WebSocket,
     @MessageBody()
     data: {
@@ -258,8 +356,21 @@ export class RealtimeTranscriptionGateway
         expected,
       );
     }
-    const chunkBytes = decodedChunkSize(data?.audioBase64);
-    if (typeof chunkBytes !== 'number') return chunkBytes;
+    const bytes = decodedChunk(data?.audioBase64);
+    if (!Buffer.isBuffer(bytes)) return bytes;
+    const chunkBytes = bytes.length;
+    if (session.capture) {
+      try {
+        await this.recordings!.append(session.capture, index, bytes);
+      } catch (error) {
+        const code =
+          error instanceof RecordingFailure ? error.code : 'TEMP_WRITE_FAILED';
+        this.abort(client, code);
+        return sessionError(code, 'Recording chunk was not accepted.');
+      }
+      if (this.sessions.get(client) !== session)
+        return sessionError('SESSION_NOT_FOUND', 'Session closed.');
+    }
 
     session.totalChunks++;
     session.totalBytes += chunkBytes;
@@ -285,9 +396,33 @@ export class RealtimeTranscriptionGateway
     const session = this.activeSession(client, data);
     if ('event' in session) return session;
     this.release(client);
+    const capture = session.capture;
+    if (capture) {
+      // Let WsAdapter send the transport totals before persistence events.
+      setImmediate(() => {
+        void this.recordings!.finish(capture, (status) =>
+          this.notify(client, capture, status),
+        )
+          .then(() => this.notify(client, capture, 'COMPLETED'))
+          .catch((error) =>
+            this.notify(
+              client,
+              capture,
+              'FAILED',
+              error instanceof RecordingFailure
+                ? error.code
+                : 'DATABASE_UNAVAILABLE',
+            ),
+          );
+      });
+    }
     return {
       event: 'audio:stopped',
       data: {
+        ...(capture && {
+          recordingId: capture.row.id,
+          recordingStatus: 'PROCESSING',
+        }),
         success: true,
         sessionId: session.sessionId,
         status: 'STOPPED',

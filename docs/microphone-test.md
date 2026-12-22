@@ -1,6 +1,6 @@
 # Local microphone test
 
-Start the API with `NODE_ENV=development` and `PORT=3000` in your existing local configuration.
+First complete [private storage and database setup](recordings.md). Start the API with `NODE_ENV=development` and `PORT=3000` in your existing local configuration.
 
 ```bash
 npm run start:dev
@@ -10,9 +10,9 @@ Open [the microphone page](http://localhost:3000/audio-test/) in a current deskt
 
 ## Normal recording
 
-1. Use synthetic or non-sensitive test speech. Select **Start recording** and allow microphone access. Permission is requested on a user action. The browser may remember an earlier choice.
+1. Use synthetic or non-sensitive test speech. Check the consent box before each recording. Select **Start recording** and allow microphone access. The browser may remember an earlier permission choice.
 2. Wait for **Recording**, a WebSocket connection and a session ID. The meter should move when you speak. Check that sent and acknowledged totals advance.
-3. Select **Stop recording**. The worklet flushes its last samples, including a short final chunk. The page turns off the microphone, waits for queued and pending acknowledgements, verifies the stop response and closes the session.
+3. Select **Stop recording**. The worklet flushes its last samples, including a short final chunk. The page turns off the microphone and waits for all ACKs, the stop response and the final recording status.
 4. Confirm **PASS**, equal sent and acknowledged totals, zero missing, duplicate and unexpected ACKs, and an empty queue. Confirm that the browser's microphone-in-use indicator goes away when this is the only tab using it. The permission may still show **Granted**.
 
 | Time recording | Approximate chunks | Approximate PCM bytes |
@@ -22,7 +22,7 @@ Open [the microphone page](http://localhost:3000/audio-test/) in a current deskt
 | 60 seconds | 240 | 2,880,000 |
 | 5 minutes | 1,200 | 14,400,000 |
 
-Test each duration separately. A full chunk is 6,000 mono samples (12,000 bytes). Manual timing and the last partial chunk can change the counts. The pass criterion uses the actual worklet sample count. For the five-minute run check that the queue stays bounded and the page remains responsive.
+Test each duration separately. A full chunk is 6,000 mono samples (12,000 bytes). Manual timing and the last partial chunk can change the counts. Verify each recording with the [history, playback and restart checklist](recordings.md). For the five-minute run check that the queue stays bounded and the page remains responsive.
 
 ## Manual checks
 
