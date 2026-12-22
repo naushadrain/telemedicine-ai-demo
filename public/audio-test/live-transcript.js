@@ -108,6 +108,11 @@ export function transcriptPanel(el) {
       consent.disabled = language.disabled = true;
       clear.disabled = transcribe;
       set('status', transcribe ? 'Starting' : 'Off');
+      set('db', transcribe ? 'Waiting' : 'Off');
+      set('id', '—');
+      set('count', '0');
+      set('words', '—');
+      set('save-error', '');
       set('connection', 'Offline');
       for (const k of ['model', 'first', 'final']) set(k, '—');
       return { transcribe, language: language.value };
@@ -121,5 +126,21 @@ export function transcriptPanel(el) {
       set('duration', (bytes / 48000).toFixed(2) + ' s');
     },
     receive,
+    persistence(kind, data) {
+      if (data.transcriptId) set('id', data.transcriptId);
+      if (data.segmentCount != null) set('count', String(data.segmentCount));
+      if (data.wordCount != null) set('words', String(data.wordCount));
+      if (data.status)
+        set('db', kind === 'saved' ? 'Saved · ' + data.status : data.status);
+      if (data.code)
+        set(
+          'save-error',
+          data.code === 'MIGRATION_REQUIRED'
+            ? 'Transcript tables missing. Apply the Phase 2.8 migration before the next recording.'
+            : 'Transcript save incomplete (' +
+                data.code +
+                '). Refresh recording history to verify saved segments.',
+        );
+    },
   };
 }

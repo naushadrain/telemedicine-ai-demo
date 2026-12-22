@@ -3,6 +3,81 @@ import { afterEach, expect, it, vi } from 'vitest';
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.resetModules();
+});
+
+it('fetches saved text only on demand and renders untrusted multilingual text literally', async () => {
+  const nodes = [];
+  function node(tag) {
+    const item = {
+      tag,
+      isConnected: true,
+      children: [],
+      setAttribute() {},
+      querySelectorAll: () => [],
+      append(...items) {
+        this.children.push(...items);
+      },
+      replaceChildren(...items) {
+        this.children = items;
+      },
+    };
+    nodes.push(item);
+    return item;
+  }
+  const ids = new Map();
+  vi.stubGlobal('document', {
+    getElementById(id) {
+      if (!ids.has(id)) ids.set(id, node(id));
+      return ids.get(id);
+    },
+    createElement: node,
+  });
+  vi.stubGlobal('window', { addEventListener: vi.fn() });
+  const writeText = vi.fn();
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  const fullText = 'नमस्ते <img src=x> परीक्षण ५ mg';
+  const fetch = vi.fn(async (path) => ({
+    ok: true,
+    json: async () =>
+      path.endsWith('/transcript')
+        ? {
+            recordingId: 'recording',
+            fullText,
+            status: 'COMPLETED',
+            model: 'synthetic',
+            segmentCount: 1,
+            wordCount: 6,
+            segments: [{ text: fullText, sequenceIndex: 0 }],
+          }
+        : {
+            total: 1,
+            items: [
+              {
+                id: 'recording',
+                fileName: 'test.wav',
+                fileSizeBytes: 44,
+                startedAt: new Date(),
+                durationMs: 20,
+                status: 'FAILED',
+                transcriptAvailable: true,
+                transcriptStatus: 'COMPLETED',
+              },
+            ],
+          },
+  }));
+  vi.stubGlobal('fetch', fetch);
+  await import('../public/audio-test/history.js');
+  const view = nodes.find((n) => n.textContent === 'View transcript');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await view.onclick();
+  expect(fetch.mock.calls[1][0]).toBe('/recordings/recording/transcript');
+  expect(nodes.find((n) => n.tag === 'li').textContent).toBe(fullText);
+  expect(nodes.every((n) => n.innerHTML === undefined)).toBe(true);
+  await nodes.find((n) => n.textContent === 'Copy transcript').onclick();
+  expect(writeText).toHaveBeenCalledWith(fullText);
+  await view.onclick();
+  expect(nodes.find((n) => n.tag === 'section').children).toEqual([]);
 });
 
 it('loads history on entry and renews an expired playback link at the same position', async () => {

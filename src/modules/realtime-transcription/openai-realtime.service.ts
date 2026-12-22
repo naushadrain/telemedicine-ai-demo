@@ -1,6 +1,10 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { WebSocket } from 'ws';
 import { OpenAIRealtimeConfig } from './openai-realtime.config.js';
+import {
+  TranscriptPersistence,
+  type TranscriptWriter,
+} from '../recordings/transcript-persistence.js';
 import { TranscriptionSession, type Notify } from './transcription-session.js';
 
 @Injectable()
@@ -12,6 +16,8 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
   failures = 0;
   constructor(
     @Inject(OpenAIRealtimeConfig) readonly config: OpenAIRealtimeConfig,
+    @Inject(TranscriptPersistence)
+    private readonly persistence?: TranscriptPersistence,
   ) {}
 
   openSocket() {
@@ -32,8 +38,8 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     language: unknown,
   ) {
     const { model, enabled, maxActive } = this.config;
-    const notify: Notify = (status, detail) => {
-      if (status === 'failed' || status === 'interrupted') this.failures++;
+    let writer: TranscriptWriter | undefined;
+    const send: Notify = (event, detail) => {
       if (client.readyState !== WebSocket.OPEN) return;
       if (client.bufferedAmount > 1024 * 1024) {
         if (session.active) session.fail('CLIENT_BACKPRESSURE');
@@ -42,7 +48,7 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
       }
       client.send(
         JSON.stringify({
-          event: 'transcription:' + status,
+          event,
           data: {
             sessionId,
             recordingId,
@@ -55,17 +61,47 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
         },
       );
     };
+    const notify: Notify = (status, detail) => {
+      if (status === 'failed' || status === 'interrupted') this.failures++;
+      send('transcription:' + status, detail);
+      if (
+        status === 'completed' ||
+        status === 'failed' ||
+        status === 'interrupted'
+      ) {
+        void writer?.finish({
+          status,
+          segmentIds: detail.segmentIds as string[] | undefined,
+          transcript: detail.transcript as string | undefined,
+          errorCode:
+            status === 'completed'
+              ? undefined
+              : status === 'interrupted'
+                ? 'INTERRUPTED'
+                : 'PROVIDER_FAILED',
+        });
+      }
+    };
     const disconnect = () => session.fail('BROWSER_DISCONNECTED');
-    const session = new TranscriptionSession(this.config, notify, () => {
-      this.active.delete(session);
-      client.off('close', disconnect);
-    });
+    const session = new TranscriptionSession(
+      this.config,
+      notify,
+      () => {
+        this.active.delete(session);
+        client.off('close', disconnect);
+      },
+      (segment) => writer?.segment(segment),
+    );
     const busy = this.active.size >= maxActive;
     if (!busy) this.active.add(session);
     client.once('close', disconnect);
     // WsAdapter must send audio:started before any AI events.
     setImmediate(() => {
       if (!session.active) return;
+      if (this.persistence)
+        writer = this.persistence.start(recordingId, model, (event, data) =>
+          send('transcript:' + event, data),
+        );
       if (!enabled) return session.fail('DISABLED');
       if (busy) return session.fail('SESSION_CAPACITY');
       if (

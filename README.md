@@ -690,6 +690,19 @@ ACKs include `recordingAccepted: false` and the recording fails.
 See [live transcription](docs/live-transcription.md) for setup, event contracts,
 privacy limits and verification. Run `npm run test:audio-transcription` for local tests.
 
+## Phase 2.8 saved live transcripts
+
+Review `npm run migration:show`, apply the additive recording transcript migration
+with `npm run migration:run` on a verified development database and restart Nest.
+The existing microphone page saves finalized segments only when transcription
+is requested with consent. Look for **Transcript database** and then open
+**View transcript** in Recording History. Clearing the live panel does not delete
+saved data. Use non-sensitive synthetic speech.
+
+See [saved transcripts](docs/saved-transcripts.md) for API examples, verification,
+failure recovery, access and retention. Run `npm run test:transcript-persistence`
+for local checks.
+
 ## Compile and run the project
 
 ```bash

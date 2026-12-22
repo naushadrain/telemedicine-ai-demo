@@ -92,6 +92,18 @@ export class AudioStream {
     }
     const s = this.stats;
     if (event === 'audio:ack') return this.acknowledge(data);
+    if (typeof event === 'string' && event.startsWith('transcript:')) {
+      if (
+        !this.savePending ||
+        data?.sessionId !== s.sessionId ||
+        data.recordingId !== s.recordingId
+      )
+        return;
+      const kind = event.slice('transcript:'.length);
+      if (kind === 'saved' || kind === 'save-failed') this.savePending = false;
+      this.hooks.persistence(kind, data);
+      return this.settle();
+    }
     if (typeof event === 'string' && event.startsWith('transcription:')) {
       if (
         !this.aiPending ||
@@ -189,6 +201,8 @@ export class AudioStream {
         )
           return this.finish('RECORDING_FAILED');
         s.recordingId = data.recordingId;
+        this.savePending =
+          this.aiPending && data.transcriptPersistence === true;
         this.hooks.progress('RECORDING', s.recordingId);
       }
       this.hooks.started();
@@ -219,6 +233,7 @@ export class AudioStream {
     if (
       this.phase === 'saving' &&
       !this.aiPending &&
+      !this.savePending &&
       this.recordingResult !== undefined
     )
       this.finish(this.recordingResult);
@@ -339,6 +354,13 @@ export class AudioStream {
 
   finish(code) {
     if (this.phase === 'closed') return;
+    if (this.savePending) {
+      this.savePending = false;
+      this.hooks.persistence('save-failed', {
+        status: 'UNCONFIRMED',
+        code: 'CONNECTION_ENDED',
+      });
+    }
     if (this.aiPending) {
       this.aiPending = false;
       this.hooks.transcript('interrupted', { code: 'INCOMPLETE' });

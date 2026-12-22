@@ -59,7 +59,7 @@ OpenAI documents a [60-minute Realtime session limit](https://developers.openai.
 
 ## Privacy
 
-This feature is restricted to direct local development. Profile cookies identify a shared browser profile and do not establish clinical identity. Audio goes to the existing private recording pipeline and, only with separate consent, to OpenAI over WSS. The live feature does not save transcripts in the application database or browser storage. Text remains visible on the page until cleared, replaced or reloaded. Copying also places it on the system clipboard. Keep debugging and telemetry free of frames, transcript text, credentials and signed URLs.
+This feature is restricted to direct local development. Profile cookies identify a shared browser profile and do not establish clinical identity. Audio goes to the existing private recording pipeline and, only with separate consent, to OpenAI over WSS. [Phase 2.8](saved-transcripts.md) saves finalized transcript segments in PostgreSQL. Clearing the live panel leaves saved text intact. Copies and TXT downloads can persist outside the application. Keep debugging and telemetry free of frames, transcript text, credentials and signed URLs.
 
 Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) before enabling external processing. The default abuse monitoring window for Realtime is up to 30 days with documented exceptions. Confirm the project's actual controls, endpoint eligibility, contracts, consent and applicable retention and deletion obligations before using regulated information. Production access remains disabled. It would require authenticated users, review of processing permissions, HTTPS/WSS and appropriate clinical safeguards.
 

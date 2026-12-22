@@ -97,6 +97,106 @@ function playback(row, container) {
   container.append(play, audio, error);
 }
 
+function transcriptView(row, item, controls) {
+  const button = element(
+    'button',
+    'View transcript',
+    'secondary view-transcript',
+  );
+  button.disabled = !row.transcriptAvailable;
+  button.setAttribute('aria-expanded', 'false');
+  controls.append(button);
+  const box = element('section', null, 'saved-text');
+  box.hidden = true;
+  item.append(box);
+  button.onclick = async () => {
+    if (!box.hidden) {
+      box.hidden = true;
+      box.replaceChildren();
+      button.textContent = 'View transcript';
+      button.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    button.disabled = true;
+    try {
+      const data = await request('/' + row.id + '/transcript');
+      if (!item.isConnected || data.recordingId !== row.id) return;
+      const title = element(
+        'strong',
+        data.status +
+          ' · ' +
+          data.model +
+          ' · ' +
+          data.wordCount +
+          ' words · ' +
+          data.segmentCount +
+          ' segments',
+      );
+      const text = element(
+        'p',
+        data.fullText || 'No assembled text available.',
+        'full-transcript',
+      );
+      const copy = element('button', 'Copy transcript', 'secondary');
+      const download = element('button', 'Download TXT', 'secondary');
+      copy.disabled = download.disabled = !data.fullText;
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.fullText);
+          copy.textContent = 'Copied';
+        } catch {
+          copy.textContent = 'Select and copy text manually';
+        }
+      };
+      download.onclick = () => {
+        const url = URL.createObjectURL(
+          new Blob([data.fullText], { type: 'text/plain;charset=utf-8' }),
+        );
+        const link = element('a');
+        link.href = url;
+        link.download = 'transcript-' + data.transcriptId + '.txt';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      };
+      const actions = element('div', null, 'ai-tools');
+      actions.append(copy, download);
+      box.replaceChildren(title, text, actions);
+      if (data.status === 'PARTIAL' || data.status === 'TRANSCRIBING')
+        box.append(
+          element(
+            'p',
+            'Incomplete. Only confirmed, ordered text is included in the assembled transcript.',
+            'play-error',
+          ),
+        );
+      const turns = element('ol');
+      for (const segment of data.segments) {
+        const label =
+          segment.sequenceIndex == null ? 'Order unconfirmed · ' : '';
+        turns.append(
+          element('li', label + (segment.text || 'No text returned')),
+        );
+      }
+      box.append(element('strong', 'Finalized segments'), turns);
+    } catch {
+      box.replaceChildren(
+        element(
+          'p',
+          'Transcript unavailable. Refresh history and try again.',
+          'play-error',
+        ),
+      );
+    } finally {
+      button.disabled = false;
+      box.hidden = false;
+      button.textContent = 'Hide transcript';
+      button.setAttribute('aria-expanded', 'true');
+    }
+  };
+}
+
 function entry(row) {
   const item = element('article');
   const info = element('div');
@@ -108,6 +208,19 @@ function entry(row) {
     row.fileSizeBytes.toLocaleString() +
     ' bytes';
   info.append(element('strong', row.fileName), element('p', details));
+  info.append(
+    element(
+      'p',
+      'Wasabi · ' + (row.status === 'COMPLETED' ? 'Verified' : row.status),
+    ),
+    element('p', 'Transcription · ' + (row.transcriptionStatus || 'No result')),
+    element(
+      'p',
+      'Transcript database · ' + (row.transcriptStatus || 'No record'),
+    ),
+  );
+  if (row.transcriptError)
+    info.append(element('p', row.transcriptError, 'play-error'));
   const status = element('span', row.status, 'record-status');
   const controls = element('div');
   item.append(info, status, controls);
@@ -132,6 +245,7 @@ function entry(row) {
     controls.append(retry);
   }
   if (row.errorCode) info.append(element('p', row.errorCode, 'play-error'));
+  transcriptView(row, item, controls);
   return item;
 }
 

@@ -13,6 +13,10 @@ import { AudioSession } from '../entities/audio-session.entity.js';
 import { Consultation } from '../entities/consultation.entity.js';
 import { PrescriptionDraft } from '../entities/prescription-draft.entity.js';
 import { Recording } from '../entities/recording.entity.js';
+import {
+  RecordingTranscript,
+  TranscriptSegment,
+} from '../entities/recording-transcript.entity.js';
 import { Transcript } from '../entities/transcript.entity.js';
 
 const logger = new Logger('DatabaseModule');
@@ -85,6 +89,8 @@ export function databaseOptions(config = new ConfigService()) {
       Transcript,
       PrescriptionDraft,
       Recording,
+      RecordingTranscript,
+      TranscriptSegment,
     ],
     autoLoadEntities: true,
     namingStrategy: new DatabaseNamingStrategy(),

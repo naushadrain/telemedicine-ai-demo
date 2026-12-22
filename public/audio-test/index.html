@@ -40,8 +40,8 @@
       <div class="ai-options">
         <label class="consent"
           ><input type="checkbox" id="ai-consent" />I consent to sending this
-          test audio to OpenAI for live transcription. Optional, may incur
-          charges.</label
+          test audio to OpenAI for live transcription and saving finalized text
+          in PostgreSQL. Optional, may incur charges.</label
         >
         <label
           >Language
@@ -125,10 +125,17 @@
           <span>Audio <b id="ai-duration">0 s</b></span>
         </div>
         <p id="ai-error" role="alert"></p>
+        <div class="ai-info transcript-db">
+          <span>Transcript database <b id="ai-db" role="status">Idle</b></span>
+          <span>Saved segments <b id="ai-count">0</b></span>
+          <span>Words <b id="ai-words">—</b></span>
+          <span>Transcript ID <code id="ai-id">—</code></span>
+        </div>
+        <p id="ai-save-error" role="alert"></p>
         <div id="ai-scroll" tabindex="0" aria-label="Transcript text">
           <p id="ai-text">
-            Enable transcription before recording. Text stays on this page until
-            cleared or reloaded.
+            Enable transcription before recording. Clearing the live view leaves
+            saved transcripts in recording history.
           </p>
           <p id="ai-partial"></p>
         </div>

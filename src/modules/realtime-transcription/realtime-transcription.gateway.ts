@@ -159,10 +159,11 @@ export class RealtimeTranscriptionGateway
           success: true,
           message: 'WebSocket connected.',
           timestamp: new Date().toISOString(),
-          ...(owner && this.ai && {
-            transcriptionEnabled: this.ai.config.enabled,
-            transcriptionModel: this.ai.config.model,
-          }),
+          ...(owner &&
+            this.ai && {
+              transcriptionEnabled: this.ai.config.enabled,
+              transcriptionModel: this.ai.config.model,
+            }),
         },
       }),
       (error) => {
@@ -315,6 +316,7 @@ export class RealtimeTranscriptionGateway
         ...(capture && {
           recordingId: capture.row.id,
           recordingStatus: 'RECORDING',
+          ...(active.transcription && { transcriptPersistence: true }),
         }),
       },
     };

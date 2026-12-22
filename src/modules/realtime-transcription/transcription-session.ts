@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import type { FinalSegment } from '../recordings/transcript-store.js';
 import type { OpenAIRealtimeConfig } from './openai-realtime.config.js';
 
 export type Notify = (event: string, data: Record<string, unknown>) => void;
@@ -74,7 +75,7 @@ export class TranscriptionSession {
   private trailingQuiet = 0;
   private speech = false;
   private commits = 0;
-  private readonly committed = new Set<string>();
+  private readonly committed = new Map<string, string | null>();
   private readonly next = new Map<string | null, string>();
   private readonly ordered: string[] = [];
   private lastCommitted: string | null = null;
@@ -88,6 +89,7 @@ export class TranscriptionSession {
     private readonly config: OpenAIRealtimeConfig,
     private readonly notify: Notify,
     private readonly release: () => void,
+    private readonly persist?: (segment: FinalSegment) => void,
   ) {}
 
   get active() {
@@ -301,8 +303,16 @@ export class TranscriptionSession {
       if (this.next.has(previous) || previous === id)
         return this.fail('INCOMPLETE_ORDER');
       this.lastCommitted = id;
-      this.committed.add(id);
+      this.committed.set(id, previous);
       this.next.set(previous, id);
+      // A final can precede its commit. Link the same persisted item once
+      // its predecessor is known, even if an earlier turn is still missing.
+      if (this.finals.has(id))
+        this.persist?.({
+          providerSegmentId: id,
+          previousSegmentId: previous,
+          text: this.finals.get(id)!,
+        });
     } else {
       if (this.finals.has(id)) return;
       const final = e.type === prefix + 'completed';
@@ -318,6 +328,11 @@ export class TranscriptionSession {
         return;
       }
       this.finals.set(id, text);
+      this.persist?.({
+        providerSegmentId: id,
+        previousSegmentId: this.committed.get(id),
+        text,
+      });
       for (const k of [
         'seconds',
         'input_tokens',

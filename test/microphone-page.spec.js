@@ -130,12 +130,16 @@ function reply(event, data = {}) {
     }),
   });
 }
-async function begin() {
+async function begin(transcriptPersistence = false) {
   click('start');
   click('start');
   await vi.advanceTimersByTimeAsync(0);
   reply('connected');
-  reply('audio:started', { status: 'ACTIVE', recordingStatus: 'RECORDING' });
+  reply('audio:started', {
+    status: 'ACTIVE',
+    recordingStatus: 'RECORDING',
+    transcriptPersistence,
+  });
   port.onmessage({ data: { type: 'ready' } });
   expect(elements.get('state').textContent).toBe('Recording');
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -215,10 +219,10 @@ it('stops once and waits for the final partial chunk and stop response', async (
   expect(vi.getTimerCount()).toBe(0);
 });
 
-async function startTranscribing() {
+async function startTranscribing(persistence = false) {
   elements.get('ai-consent').checked = true;
   elements.get('ai-language').value = 'mixed';
-  await begin();
+  await begin(persistence);
   expect(JSON.parse(socket.send.mock.calls[0][0]).data).toEqual({
     persist: true,
     consent: true,
@@ -300,6 +304,37 @@ it('keeps the socket open for AI after storage fails', async () => {
   expect(elements.get('ai-text').textContent).toBe('Test');
   expect(elements.get('result').textContent).toBe('FAIL');
 });
+
+it.each(['saved', 'save-failed'])(
+  'waits for transcript:%s after recording and AI finish',
+  async (kind) => {
+    await startTranscribing(true);
+    const transcriptId = 'fd0bb609-f68b-4cf6-9127-a21b06c9be46';
+    reply('transcript:saving', { transcriptId, status: 'TRANSCRIBING' });
+    reply('transcript:segment-saved', { transcriptId, segmentCount: 1 });
+    expect(elements.get('ai-count').textContent).toBe('1');
+    flushOne();
+    reply('transcription:completed', { transcript: 'Test' });
+    reply('recording:completed', { status: 'COMPLETED' });
+    reply('transcript:saved', { sessionId: 'different', status: 'COMPLETED' });
+    expect(socket.close).not.toHaveBeenCalled();
+    reply(
+      'transcript:' + kind,
+      kind === 'saved'
+        ? { transcriptId, status: 'COMPLETED', wordCount: 1 }
+        : { transcriptId, code: 'FINALIZE_FAILED', status: 'UNCONFIRMED' },
+    );
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(elements.get('ai-id').textContent).toBe(transcriptId);
+    expect(elements.get('result').textContent).toBe('PASS');
+    if (kind === 'saved')
+      expect(elements.get('ai-words').textContent).toBe('1');
+    else
+      expect(elements.get('ai-save-error').textContent).toContain(
+        'FINALIZE_FAILED',
+      );
+  },
+);
 
 it.each(['pagehide', 'disconnect', 'stall'])(
   'cleans up and never reconnects on %s',

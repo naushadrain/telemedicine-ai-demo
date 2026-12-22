@@ -224,8 +224,8 @@ function complete(run, code, stats) {
     );
   } else {
     report('PASS', 'Recording saved. ' + summary + '.');
-    el('refresh').click();
   }
+  if (stats.recordingId) el('refresh').click();
   const ready = () => {
     panel.unlock();
     closing = false;
@@ -371,6 +371,7 @@ async function setup(run) {
       transcribe: run.transcribe,
       language: run.language,
       transcript: panel.receive,
+      persistence: (kind, data) => panel.persistence(kind, data),
       progress,
       started: () => record(run),
       ack: () => {

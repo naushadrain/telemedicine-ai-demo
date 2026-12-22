@@ -14,24 +14,43 @@ import {
 import type { Request } from 'express';
 import { RecordingExceptionFilter } from '../recording-exception.filter.js';
 import { RecordingsService } from './recordings.service.js';
+import { TranscriptStore } from './transcript-store.js';
 
 @Controller(['recordings', 'api/recordings'])
 @UseFilters(RecordingExceptionFilter)
 export class RecordingsController {
   constructor(
     @Inject(RecordingsService) private readonly recordings: RecordingsService,
+    @Inject(TranscriptStore) private readonly transcripts: TranscriptStore,
   ) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
-  list(@Req() req: Request, @Query() query: Record<string, unknown>) {
-    return this.recordings.list(this.recordings.access.require(req), query);
+  async list(@Req() req: Request, @Query() query: Record<string, unknown>) {
+    const user = this.recordings.access.require(req);
+    const page = await this.recordings.list(user, query);
+    return {
+      ...page,
+      items: await this.transcripts.decorate(user, page.items),
+    };
   }
 
   @Get(':id')
   @Header('Cache-Control', 'private, no-store')
-  detail(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.recordings.detail(this.recordings.access.require(req), id);
+  async detail(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    const user = this.recordings.access.require(req);
+    const row = await this.recordings.detail(user, id);
+    return (await this.transcripts.decorate(user, [row]))[0];
+  }
+
+  @Get(':id/transcript')
+  @Header('Cache-Control', 'private, no-store')
+  transcript(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.transcripts.detail(
+      this.recordings.access.require(req),
+      id,
+      true,
+    );
   }
 
   @Get(':id/playback')

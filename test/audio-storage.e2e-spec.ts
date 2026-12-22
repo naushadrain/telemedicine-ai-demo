@@ -13,6 +13,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { OpenAIRealtimeService } from '../src/modules/realtime-transcription/openai-realtime.service.js';
 import { FindOperator, type DataSource, type Repository } from 'typeorm';
 import { Recording } from '../src/database/entities/recording.entity.js';
+import { Consultation } from '../src/database/entities/consultation.entity.js';
 import {
   databaseOptions,
   initializeDatabase,
@@ -24,6 +25,8 @@ import {
 import { RealtimeTranscriptionModule } from '../src/modules/realtime-transcription/realtime-transcription.module.js';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.js';
 import { RecordingAccess } from '../src/modules/recordings/recording-access.js';
+import { TranscriptStore } from '../src/modules/recordings/transcript-store.js';
+import { TranscriptPersistence } from '../src/modules/recordings/transcript-persistence.js';
 import {
   recordingPath,
   wavHeader,
@@ -130,6 +133,20 @@ async function launch(
     .overrideProvider(WasabiConfig)
     .useValue(config);
   if (!real) builder.overrideProvider(WasabiService).useValue(mockStorage);
+  if ('rows' in repository) {
+    builder.overrideProvider(TranscriptStore).useValue({
+      unfinished: async () => [],
+      decorate: async (_user: string, items: unknown[]) => items,
+      initialize: vi.fn(async () => {}),
+      saveSegment: vi.fn(async () => 1),
+      finalize: vi.fn(async (_id: string, outcome: { status: string }) => ({
+        status: outcome.status === 'completed' ? 'COMPLETED' : 'INTERRUPTED',
+        segmentCount: 1,
+        wordCount: 2,
+        characterCount: 11,
+      })),
+    });
+  }
   const module = await builder.compile();
   app = module.createNestApplication({ logger: false });
   app.useWebSocketAdapter(new WsAdapter(app, realtimeAdapterOptions));
@@ -200,13 +217,21 @@ async function connect(cookie?: string) {
   const messages = on(socket, 'message', {
     signal: AbortSignal.timeout(live ? 180000 : 8000),
   });
-  async function next() {
+  async function rawNext() {
     const item = await messages.next();
     if (item.done) throw new Error('Connection closed.');
     return JSON.parse((item.value[0] as Buffer).toString()) as {
       event: string;
       data: Record<string, string | number>;
     };
+  }
+  const persistence: Awaited<ReturnType<typeof rawNext>>[] = [];
+  async function next() {
+    for (;;) {
+      const frame = await rawNext();
+      if (!frame.event.startsWith('transcript:')) return frame;
+      persistence.push(frame);
+    }
   }
   async function send(event: string, data: Record<string, unknown>) {
     socket.send(JSON.stringify({ event, data }));
@@ -231,7 +256,7 @@ async function connect(cookie?: string) {
       chunkIndex: index,
       audioBase64: b.toString('base64'),
     });
-  return { socket, send, begin, chunk, next };
+  return { socket, send, begin, chunk, next, rawNext, persistence };
 }
 
 async function record(real = false) {
@@ -467,8 +492,8 @@ describe('parallel transcription', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     vi.restoreAllMocks();
   });
-  async function beginLive() {
-    const c = await connect(await identity());
+  async function beginLive(cookie?: string) {
+    const c = await connect(cookie ?? (await identity()));
     const started = await c.send('audio:start', {
       consent: true,
       persist: true,
@@ -485,6 +510,278 @@ describe('parallel transcription', () => {
       });
     return { ...c, sessionId, recordingId };
   }
+  async function captureWithTranscript(cookie?: string) {
+    const c = await beginLive(cookie);
+    expect((await c.chunk(c.sessionId, 0, pcm.subarray(0, 12000))).event).toBe(
+      'audio:ack',
+    );
+    expect((await c.next()).event).toBe('transcription:delta');
+    expect((await c.chunk(c.sessionId, 1, pcm.subarray(12000))).event).toBe(
+      'audio:ack',
+    );
+    expect((await c.send('audio:stop', { sessionId: c.sessionId })).event).toBe(
+      'audio:stopped',
+    );
+    const events = [...c.persistence];
+    for (let i = 0; i < 14; i++) {
+      const msg = await c.rawNext();
+      events.push(msg);
+      if (
+        events.some((e) =>
+          ['transcript:saved', 'transcript:save-failed'].includes(e.event),
+        ) &&
+        events.some((e) =>
+          ['recording:completed', 'recording:failed'].includes(e.event),
+        ) &&
+        events.some((e) => e.event === 'transcription:completed')
+      )
+        break;
+    }
+    return { c, events };
+  }
+  it.each(['initialize', 'saveSegment', 'finalize'] as const)(
+    'keeps recording intact on transcript persistence %s failure',
+    async (method) => {
+      vi.spyOn(app.get(TranscriptStore), method).mockRejectedValueOnce(
+        new Error('secret database detail'),
+      );
+      const { events } = await captureWithTranscript();
+      const names = events.map((e) => e.event);
+      expect(names).toContain('transcription:completed');
+      expect(names).toContain('recording:completed');
+      expect(names).toContain('transcript:save-failed');
+      expect(names).not.toContain('transcript:saved');
+      expect(JSON.stringify(events)).not.toContain('secret database detail');
+      expect(app.get(TranscriptPersistence).activeCount).toBe(0);
+    },
+  );
+  it('saves the transcript independently of a failed private upload', async () => {
+    mockStorage.uploadRecording.mockRejectedValueOnce(new Error('offline'));
+    const { events } = await captureWithTranscript();
+    expect(events.map((e) => e.event)).toContain('recording:failed');
+    expect(
+      events.find((e) => e.event === 'transcript:saved')?.data.status,
+    ).toBe('COMPLETED');
+  });
+  it('acknowledges PCM while transcript database initialization is pending', async () => {
+    let resolve!: () => void;
+    const barrier = new Promise<void>((done) => {
+      resolve = done;
+    });
+    vi.spyOn(app.get(TranscriptStore), 'initialize').mockImplementationOnce(
+      () => barrier,
+    );
+    try {
+      const c = await beginLive();
+      expect(
+        (await c.chunk(c.sessionId, 0, pcm.subarray(0, 12000))).event,
+      ).toBe('audio:ack');
+      expect(c.persistence).toHaveLength(0);
+      c.socket.terminate();
+    } finally {
+      resolve();
+    }
+    await vi.waitFor(() =>
+      expect(app.get(TranscriptPersistence).activeCount).toBe(0),
+    );
+  });
+  it.runIf(
+    (!!testUrl ||
+      process.env.npm_lifecycle_event ===
+        'test:transcript-persistence:integration') &&
+      !live,
+  )(
+    'transcript persistence integration with isolated PostgreSQL, ownership, pagination and restart',
+    async () => {
+      if (!testUrl || !new URL(testUrl).pathname.endsWith('_test'))
+        throw new Error('Use a dedicated *_test database.');
+      const open = ai.openSocket.bind(ai);
+      await app.close();
+      dataSource = await initializeDatabase(
+        databaseOptions(
+          new ConfigService({
+            DATABASE_URL: testUrl,
+            DATABASE_SSL: process.env.TEST_DATABASE_SSL ?? 'true',
+          }),
+        ),
+      );
+      const repo = dataSource.getRepository(Recording);
+      await launch(repo);
+      ai = app.get(OpenAIRealtimeService);
+      vi.spyOn(ai, 'openSocket').mockImplementation(open);
+      const cookie = await identity(),
+        foreign = await identity();
+      const { c, events } = await captureWithTranscript(cookie);
+      const saved = events.find((e) => e.event === 'transcript:saved')!.data;
+      expect(saved).toMatchObject({
+        status: 'COMPLETED',
+        segmentCount: 1,
+        recordingId: c.recordingId,
+      });
+      expect(
+        events.filter((e) => e.event === 'transcript:segment-saved'),
+      ).toHaveLength(1);
+      const uri = '/recordings/' + c.recordingId + '/transcript';
+      const get = (path: string) =>
+        request(base).get(path).set('Cookie', cookie);
+      const { body } = await get(uri).expect(200);
+      expect(body.fullText).toBe(
+        events.find((e) => e.event === 'transcription:completed')!.data
+          .transcript,
+      );
+      expect(body.segments).toMatchObject([
+        {
+          sequenceIndex: 0,
+          text: body.fullText,
+          language: null,
+          startTimeMs: null,
+          endTimeMs: null,
+        },
+      ]);
+      expect(
+        (await get('/recordings/' + c.recordingId).expect(200)).body,
+      ).toMatchObject({
+        transcriptAvailable: true,
+        transcriptStatus: 'COMPLETED',
+      });
+      for (const path of [uri, '/api/transcripts/' + saved.transcriptId]) {
+        await request(base).get(path).expect(401);
+        await request(base).get(path).set('Cookie', foreign).expect(404);
+      }
+      expect(
+        (
+          await request(base)
+            .get('/transcripts')
+            .set('Cookie', foreign)
+            .expect(200)
+        ).body.total,
+      ).toBe(0);
+      await get('/transcripts?limit=51').expect(400);
+      await get('/transcripts?recordingId=bad').expect(400);
+      await get('/transcripts?status=UNKNOWN').expect(400);
+      const store = app.get(TranscriptStore);
+      const { userId } = await repo.findOneByOrFail({ id: c.recordingId });
+      const consultation = await dataSource.manager.save(Consultation, {
+        doctorId: userId,
+        patientId: 'synthetic',
+      });
+      const interrupted = await service.start(
+        userId,
+        randomUUID(),
+        consultation.id,
+      );
+      const id = randomUUID();
+      await store.initialize(id, interrupted.row.id, 'synthetic', new Date());
+      await store.initialize(id, interrupted.row.id, 'synthetic', new Date());
+      await expect(
+        store.initialize(
+          randomUUID(),
+          interrupted.row.id,
+          'synthetic',
+          new Date(),
+        ),
+      ).rejects.toThrow('ATTEMPT_CONFLICT');
+      const second = {
+        providerSegmentId: 'b',
+        previousSegmentId: 'a',
+        text: 'हिन्दी ५ mg',
+      };
+      await store.saveSegment(id, { ...second, previousSegmentId: undefined });
+      await store.saveSegment(id, second);
+      await store.saveSegment(id, second);
+      await store.saveSegment(id, {
+        providerSegmentId: 'a',
+        previousSegmentId: null,
+        text: 'नमस्ते Test',
+      });
+      await interrupted.writer.close(false);
+      c.socket.terminate();
+      await app.close();
+      await launch(repo);
+      const restored = (await get('/api/transcripts/' + id).expect(200)).body;
+      expect(restored).toMatchObject({
+        status: 'PARTIAL',
+        fullText: 'नमस्ते Test हिन्दी ५ mg',
+        segmentCount: 2,
+        completedAt: null,
+        errorCode: 'SERVER_RESTART',
+      });
+      expect(
+        restored.segments.map(
+          (v: { sequenceIndex: number }) => v.sequenceIndex,
+        ),
+      ).toEqual([0, 1]);
+      expect(
+        (await app.get(TranscriptStore).finalize(id, { status: 'completed' }))
+          .status,
+      ).toBe('PARTIAL');
+      expect(
+        (await get('/api/transcripts?limit=1&sort=asc&page=2').expect(200))
+          .body,
+      ).toMatchObject({ total: 2, items: [{ transcriptId: id }] });
+      const filtered = (
+        await get(
+          '/transcripts?recordingId=' + c.recordingId + '&status=COMPLETED',
+        ).expect(200)
+      ).body;
+      expect(filtered.total).toBe(1);
+      expect(filtered.items[0]).not.toHaveProperty('fullText');
+      expect(
+        (
+          await get('/transcripts?consultationId=' + consultation.id).expect(
+            200,
+          )
+        ).body.total,
+      ).toBe(1);
+      await dataSource.manager.update(Consultation, consultation.id, {
+        doctorId: 'changed',
+      });
+      await get('/transcripts/' + id).expect(404);
+      expect(
+        (
+          await get('/transcripts?consultationId=' + consultation.id).expect(
+            200,
+          )
+        ).body.total,
+      ).toBe(0);
+      expect((await get(uri).expect(200)).body.fullText).toBe(body.fullText);
+      const row = await repo.findOneByOrFail({ id: c.recordingId });
+      expect(row.status).toBe('COMPLETED');
+      const active =
+        app.get(TranscriptPersistence).activeCount +
+        app.get(RealtimeTranscriptionGateway).activeSessionCount +
+        app.get(OpenAIRealtimeService).activeCount;
+      expect(active).toBe(0);
+      console.log({
+        recordingId: c.recordingId,
+        sessionId: c.sessionId,
+        transcriptId: saved.transcriptId,
+        durationMs: row.durationMs,
+        chunksReceived: row.totalChunks,
+        chunksAcknowledged: 2,
+        finals: events.filter((e) => e.event === 'transcription:segment')
+          .length,
+        persisted: saved.segmentCount,
+        duplicates:
+          body.segments.length -
+          new Set(
+            body.segments.map(
+              (s: { providerSegmentId: string }) => s.providerSegmentId,
+            ),
+          ).size,
+        words: saved.wordCount,
+        characters: saved.characterCount,
+        upload: 'Mock Wasabi verified',
+        recording: row.status,
+        transcript: saved.status,
+        retrieval: 'PASS',
+        active,
+        result: 'PASS',
+      });
+    },
+    30000,
+  );
+
   it('requires ownership and separate AI consent', async () => {
     const anon = await connect();
     expect(

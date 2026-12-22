@@ -510,6 +510,40 @@ h3 svg {
 .history .play-error {
   color: #a42543;
 }
+.transcript-db {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+#ai-save-error {
+  color: #a42543;
+}
+.history .saved-text {
+  grid-column: 1/-1;
+  padding: 18px;
+  background: #f6f9fb;
+  border-radius: 10px;
+  min-width: 0;
+}
+.history .saved-text .full-transcript,
+.saved-text li {
+  white-space: pre-wrap;
+  color: #18374b;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.history .saved-text .ai-tools {
+  margin: 14px 0;
+}
+.history .saved-text .secondary,
+.history .view-transcript {
+  margin: 6px 0 0;
+}
+.saved-text ol {
+  padding-left: 24px;
+  max-height: 280px;
+  overflow: auto;
+}
 .history audio {
   width: 100%;
   height: 42px;
