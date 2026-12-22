@@ -16,6 +16,8 @@ import {
   type VerifyClientCallbackAsync,
 } from 'ws';
 import { limits } from './realtime-transcription.config.js';
+import { OpenAIRealtimeService } from './openai-realtime.service.js';
+import type { TranscriptionSession } from './transcription-session.js';
 import { isLocalDevelopmentRequest } from './local-request.js';
 import {
   RecordingsService,
@@ -29,6 +31,8 @@ interface ActiveSession {
   totalChunks: number;
   totalBytes: number;
   capture?: Capture;
+  transcription?: TranscriptionSession;
+  storageFailed?: boolean;
   deadline?: NodeJS.Timeout;
 }
 
@@ -129,6 +133,9 @@ export class RealtimeTranscriptionGateway
     @Optional()
     @Inject(RecordingsService)
     private readonly recordings?: RecordingsService,
+    @Optional()
+    @Inject(OpenAIRealtimeService)
+    private readonly ai?: OpenAIRealtimeService,
   ) {}
   private activeCount = 0;
 
@@ -152,6 +159,10 @@ export class RealtimeTranscriptionGateway
           success: true,
           message: 'WebSocket connected.',
           timestamp: new Date().toISOString(),
+          ...(owner && this.ai && {
+            transcriptionEnabled: this.ai.config.enabled,
+            transcriptionModel: this.ai.config.model,
+          }),
         },
       }),
       (error) => {
@@ -171,8 +182,13 @@ export class RealtimeTranscriptionGateway
 
   private abort(client: WebSocket, code: string) {
     const capture = this.sessions.get(client)?.capture;
+    this.sessions
+      .get(client)
+      ?.transcription?.fail(
+        code === 'DISCONNECTED' ? 'BROWSER_DISCONNECTED' : code,
+      );
     this.release(client);
-    if (capture)
+    if (capture && !capture.terminal)
       void this.recordings!.finish(capture, undefined, code).catch(() => {});
   }
 
@@ -205,7 +221,13 @@ export class RealtimeTranscriptionGateway
   async startAudio(
     @ConnectedSocket() client: WebSocket,
     @MessageBody()
-    data?: { persist?: boolean; consent?: boolean; consultationId?: unknown },
+    data?: {
+      persist?: boolean;
+      consent?: boolean;
+      consultationId?: unknown;
+      transcriptionConsent?: boolean;
+      language?: unknown;
+    },
   ) {
     if (client.readyState !== Socket.OPEN) {
       return sessionError('CONNECTION_CLOSED', 'Connection is no longer open.');
@@ -264,6 +286,13 @@ export class RealtimeTranscriptionGateway
       totalBytes: 0,
     };
     if (capture) {
+      if (data?.transcriptionConsent === true && this.ai)
+        active.transcription = this.ai.start(
+          client,
+          sessionId,
+          capture.row.id,
+          data.language ?? 'auto',
+        );
       active.deadline = setTimeout(
         () => {
           if (this.sessions.get(client) !== active) return;
@@ -359,14 +388,33 @@ export class RealtimeTranscriptionGateway
     const bytes = decodedChunk(data?.audioBase64);
     if (!Buffer.isBuffer(bytes)) return bytes;
     const chunkBytes = bytes.length;
-    if (session.capture) {
+    if (
+      session.storageFailed &&
+      (chunkBytes % 2 ||
+        chunkBytes > 12000 ||
+        session.totalBytes !== index * 12000 ||
+        session.totalBytes + chunkBytes > this.recordings!.access.maxBytes)
+    ) {
+      this.abort(client, 'INVALID_PCM');
+      return sessionError('INVALID_PCM', 'Recording chunk was not accepted.');
+    }
+    if (session.capture && !session.storageFailed) {
       try {
         await this.recordings!.append(session.capture, index, bytes);
       } catch (error) {
         const code =
           error instanceof RecordingFailure ? error.code : 'TEMP_WRITE_FAILED';
-        this.abort(client, code);
-        return sessionError(code, 'Recording chunk was not accepted.');
+        if (code !== 'TEMP_WRITE_FAILED' || !session.transcription?.active) {
+          this.abort(client, code);
+          return sessionError(code, 'Recording chunk was not accepted.');
+        }
+        // A failed local file cannot be finalized. Continue only with explicit
+        // transport-only ACKs for the separately consented live transcript.
+        session.storageFailed = true;
+        this.notify(client, session.capture, 'FAILED', code);
+        void this.recordings!.finish(session.capture, undefined, code).catch(
+          () => {},
+        );
       }
       if (this.sessions.get(client) !== session)
         return sessionError('SESSION_NOT_FOUND', 'Session closed.');
@@ -374,6 +422,7 @@ export class RealtimeTranscriptionGateway
 
     session.totalChunks++;
     session.totalBytes += chunkBytes;
+    session.transcription?.append(bytes);
     return {
       event: 'audio:ack',
       data: {
@@ -384,6 +433,7 @@ export class RealtimeTranscriptionGateway
         totalChunks: session.totalChunks,
         totalBytes: session.totalBytes,
         expectedChunkIndex: session.totalChunks,
+        ...(session.storageFailed && { recordingAccepted: false }),
       },
     };
   }
@@ -397,7 +447,9 @@ export class RealtimeTranscriptionGateway
     if ('event' in session) return session;
     this.release(client);
     const capture = session.capture;
-    if (capture) {
+    if (session.transcription)
+      setImmediate(() => session.transcription!.stop());
+    if (capture && !session.storageFailed) {
       // Let WsAdapter send the transport totals before persistence events.
       setImmediate(() => {
         void this.recordings!.finish(capture, (status) =>
@@ -421,7 +473,7 @@ export class RealtimeTranscriptionGateway
       data: {
         ...(capture && {
           recordingId: capture.row.id,
-          recordingStatus: 'PROCESSING',
+          recordingStatus: session.storageFailed ? 'FAILED' : 'PROCESSING',
         }),
         success: true,
         sessionId: session.sessionId,

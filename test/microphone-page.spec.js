@@ -215,6 +215,92 @@ it('stops once and waits for the final partial chunk and stop response', async (
   expect(vi.getTimerCount()).toBe(0);
 });
 
+async function startTranscribing() {
+  elements.get('ai-consent').checked = true;
+  elements.get('ai-language').value = 'mixed';
+  await begin();
+  expect(JSON.parse(socket.send.mock.calls[0][0]).data).toEqual({
+    persist: true,
+    consent: true,
+    transcriptionConsent: true,
+    language: 'mixed',
+  });
+  reply('transcription:ready', { model: 'gpt-live-transcribe' });
+}
+
+function flushOne() {
+  click('stop');
+  port.onmessage({
+    data: { type: 'chunk', buffer: new ArrayBuffer(12000), index: 0 },
+  });
+  port.onmessage({ data: { type: 'flushed', chunks: 1, bytes: 12000 } });
+  reply('audio:ack', {
+    chunkIndex: 0,
+    chunkBytes: 12000,
+    totalChunks: 1,
+    totalBytes: 12000,
+    expectedChunkIndex: 1,
+  });
+  reply('audio:stopped', {
+    status: 'STOPPED',
+    totalChunks: 1,
+    totalBytes: 12000,
+  });
+  reply('recording:processing', { status: 'PROCESSING' });
+  reply('recording:uploading', { status: 'UPLOADING' });
+}
+
+it('replaces provisional text safely and waits for AI after storage completes', async () => {
+  await startTranscribing();
+  reply('transcription:delta', {
+    segmentId: 'a',
+    delta: 'foreign',
+    sessionId: 'other',
+  });
+  expect(elements.get('ai-partial').textContent).toBe('');
+  reply('transcription:delta', { segmentId: 'a', delta: 'Draft' });
+  expect(elements.get('ai-partial').textContent).toBe('Draft');
+  const text = 'परीक्षण <b>5 mg</b>';
+  reply('transcription:segment', { segmentId: 'a', text });
+  reply('transcription:segment', { segmentId: 'a', text });
+  expect(elements.get('ai-partial').textContent).toBe('');
+  expect(elements.get('ai-text').textContent).toBe(text);
+  expect(elements.get('ai-text').innerHTML).toBeUndefined();
+  flushOne();
+  reply('recording:completed', { status: 'COMPLETED' });
+  expect(socket.close).not.toHaveBeenCalled();
+  reply('transcription:completed', {
+    transcript: text,
+    firstTextMs: 25,
+    finalizationMs: 130,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(elements.get('ai-status').textContent).toBe('Complete');
+  expect(elements.get('result').textContent).toBe('PASS');
+  expect(elements.get('ai-consent').checked).toBe(false);
+  click('ai-clear');
+  expect(elements.get('ai-text').textContent).toBe('');
+});
+it('preserves a partial transcript and recording success after rate limiting', async () => {
+  await startTranscribing();
+  reply('transcription:delta', { segmentId: 'a', delta: 'Partial' });
+  reply('transcription:failed', { code: 'RATE_LIMITED' });
+  flushOne();
+  reply('recording:completed', { status: 'COMPLETED' });
+  expect(elements.get('ai-status').textContent).toBe('Incomplete');
+  expect(elements.get('ai-partial').textContent).toBe('Partial');
+  expect(elements.get('result').textContent).toBe('PASS');
+});
+it('keeps the socket open for AI after storage fails', async () => {
+  await startTranscribing();
+  flushOne();
+  reply('recording:failed', { code: 'UPLOAD_FAILED', success: false });
+  expect(socket.close).not.toHaveBeenCalled();
+  reply('transcription:completed', { transcript: 'Test' });
+  expect(elements.get('ai-text').textContent).toBe('Test');
+  expect(elements.get('result').textContent).toBe('FAIL');
+});
+
 it.each(['pagehide', 'disconnect', 'stall'])(
   'cleans up and never reconnects on %s',
   async (failure) => {

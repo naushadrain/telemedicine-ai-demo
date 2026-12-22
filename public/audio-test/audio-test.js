@@ -1,9 +1,11 @@
 import { AudioStream, counters } from './audio-stream.js';
 import { MAX_PENDING } from './pcm.js';
+import { transcriptPanel } from './live-transcript.js';
 
 const el = (id) => document.getElementById(id);
 const start = el('start');
 const consent = el('consent');
+const panel = transcriptPanel(el);
 const stop = el('stop');
 const canvas = el('wave');
 const pen = canvas.getContext('2d');
@@ -69,6 +71,7 @@ function report(result, text) {
 }
 
 function showStats(s) {
+  panel.duration(s.ackBytes);
   for (const key of [
     'sent',
     'ack',
@@ -158,6 +161,15 @@ function releaseInput(run) {
 function progress(status, id) {
   el('recording').textContent = id || '—';
   el('processing').textContent = status;
+  if (status === 'FAILED') {
+    el('database').textContent = 'Check history';
+    el('upload').textContent = 'Unconfirmed';
+    report(
+      'FAIL',
+      'Recording failed. Transcription has a separate status below.',
+    );
+    return;
+  }
   el('database').textContent =
     {
       RECORDING: 'Row created',
@@ -215,6 +227,7 @@ function complete(run, code, stats) {
     el('refresh').click();
   }
   const ready = () => {
+    panel.unlock();
     closing = false;
     consent.disabled = false;
     consent.checked = false;
@@ -263,7 +276,7 @@ function record(run) {
         state('Recording', true);
         report(
           'Live',
-          'Recording locally. Stop to verify all acknowledgements and final byte counts.',
+          'Recording. Stop to verify all acknowledgements and final byte counts.',
         );
         watch(run);
         frame(run);
@@ -355,6 +368,9 @@ async function setup(run) {
     };
     run.stream = new AudioStream(socket, {
       persist: true,
+      transcribe: run.transcribe,
+      language: run.language,
+      transcript: panel.receive,
       progress,
       started: () => record(run),
       ack: () => {
@@ -375,7 +391,7 @@ start.onclick = () => {
   if (current || closing || !consent.checked) return;
   consent.disabled = true;
   progress('Starting');
-  current = { phase: 'setup' };
+  current = { phase: 'setup', ...panel.start() };
   start.disabled = true;
   stop.disabled = false;
   timer(0);

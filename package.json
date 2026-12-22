@@ -25,6 +25,8 @@
     "lint": "oxlint --type-aware src/ test/ scripts/ public/audio-test/",
     "test:audio-stream": "node scripts/realtime-audio-test.ts",
     "test:audio-reliability": "vitest run --config ./vitest.config.reliability.ts",
+    "test:audio-transcription": "vitest run transcription-session.spec.ts microphone-page.spec.js && vitest run --config ./vitest.config.e2e.ts test/audio-storage.e2e-spec.ts --disableConsoleIntercept -t \"parallel transcription\"",
+    "test:audio-transcription:integration": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run --config ./vitest.config.e2e.ts test/live-transcription.e2e-spec.ts --disableConsoleIntercept",
     "test:audio-storage": "vitest run --config ./vitest.config.e2e.ts test/audio-storage.e2e-spec.ts --disableConsoleIntercept",
     "test:audio-storage:live": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run --config ./vitest.config.e2e.ts test/audio-storage.e2e-spec.ts --disableConsoleIntercept -t live-wasabi",
     "test": "vitest run",

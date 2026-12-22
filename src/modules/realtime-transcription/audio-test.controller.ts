@@ -22,6 +22,7 @@ const files = new Set([
   'audio-worklet.js',
   'pcm.js',
   'history.js',
+  'live-transcript.js',
 ]);
 
 @Controller('audio-test')

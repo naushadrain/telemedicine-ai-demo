@@ -677,6 +677,19 @@ Earlier WebSocket examples without `persist: true` still exercise transport only
 See the [microphone testing guide](docs/microphone-test.md) for manual
 duration checks, fault simulations, browser requirements and automated tests.
 
+## Phase 2.7 optional live transcription
+
+With the development recording pipeline configured, set `OPENAI_REALTIME_ENABLED=true`
+and a server-only `OPENAI_API_KEY`, then restart Nest. On the
+[microphone page](http://localhost:3000/audio-test/) opt in separately to external
+transcription for each recording. This can incur charges. Use synthetic speech.
+The recording result and transcript completion have independent statuses.
+If a temporary file write fails during transcription, subsequent transport-only
+ACKs include `recordingAccepted: false` and the recording fails.
+
+See [live transcription](docs/live-transcription.md) for setup, event contracts,
+privacy limits and verification. Run `npm run test:audio-transcription` for local tests.
+
 ## Compile and run the project
 
 ```bash

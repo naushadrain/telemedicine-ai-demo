@@ -29,6 +29,7 @@ export class AudioStream {
     this.socket = socket;
     this.hooks = hooks;
     this.stats = counters();
+    this.aiPending = !!hooks.transcribe;
     this.queue = [];
     this.phase = 'connecting';
     socket.onmessage = ({ data }) => this.receive(data);
@@ -91,6 +92,20 @@ export class AudioStream {
     }
     const s = this.stats;
     if (event === 'audio:ack') return this.acknowledge(data);
+    if (typeof event === 'string' && event.startsWith('transcription:')) {
+      if (
+        !this.aiPending ||
+        !s.recordingId ||
+        data?.recordingId !== s.recordingId ||
+        data.sessionId !== s.sessionId
+      )
+        return;
+      const kind = event.slice('transcription:'.length);
+      if (['completed', 'failed', 'interrupted'].includes(kind))
+        this.aiPending = false;
+      this.hooks.transcript(kind, data);
+      return this.settle();
+    }
     if (typeof event === 'string' && event.startsWith('recording:')) {
       if (
         !s.recordingId ||
@@ -103,13 +118,18 @@ export class AudioStream {
           'DATABASE_UNAVAILABLE',
           'UPLOAD_FAILED',
           'UPLOAD_TIMEOUT',
+          'TEMP_WRITE_FAILED',
           'EMPTY_RECORDING',
           'RECORDING_LIMIT',
           'INVALID_WAV',
         ].includes(data.code)
           ? data.code
           : 'RECORDING_FAILED';
-        return this.finish(code);
+        this.recordingResult = code;
+        this.hooks.progress('FAILED', s.recordingId);
+        if (this.phase !== 'saving' && code !== 'TEMP_WRITE_FAILED')
+          return this.finish(code);
+        return this.settle();
       }
       if (
         this.phase !== 'saving' ||
@@ -121,7 +141,8 @@ export class AudioStream {
         if (this.lastStatus !== 'UPLOADING')
           return this.finish('INVALID_MESSAGE');
         this.hooks.progress(data.status, s.recordingId);
-        return this.finish('');
+        this.recordingResult = '';
+        return this.settle();
       }
       if (
         data.status !==
@@ -138,7 +159,16 @@ export class AudioStream {
       this.phase = 'starting';
       this.send(
         'audio:start',
-        this.hooks.persist ? { persist: true, consent: true } : {},
+        this.hooks.persist
+          ? {
+              persist: true,
+              consent: true,
+              ...(this.aiPending && {
+                transcriptionConsent: true,
+                language: this.hooks.language || 'auto',
+              }),
+            }
+          : {},
         'START_TIMEOUT',
       );
     } else if (event === 'audio:started' && this.phase === 'starting') {
@@ -178,10 +208,20 @@ export class AudioStream {
           return this.finish('STOP_MISMATCH');
         this.phase = 'saving';
         this.wait('SAVE_TIMEOUT', 180000);
+        this.settle();
       } else this.finish(s.ack ? '' : 'NO_AUDIO');
     } else {
       this.finish('INVALID_MESSAGE');
     }
+  }
+
+  settle() {
+    if (
+      this.phase === 'saving' &&
+      !this.aiPending &&
+      this.recordingResult !== undefined
+    )
+      this.finish(this.recordingResult);
   }
 
   enqueue(buffer, index) {
@@ -299,6 +339,12 @@ export class AudioStream {
 
   finish(code) {
     if (this.phase === 'closed') return;
+    if (this.aiPending) {
+      this.aiPending = false;
+      this.hooks.transcript('interrupted', { code: 'INCOMPLETE' });
+    }
+    if (this.phase === 'saving' && this.recordingResult !== undefined)
+      code = this.recordingResult;
     this.phase = 'closed';
     clearTimeout(this.timer);
     clearTimeout(this.drainTimer);

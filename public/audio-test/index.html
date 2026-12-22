@@ -37,6 +37,23 @@
         storing audio in private Wasabi storage and saving metadata in
         PostgreSQL.</label
       >
+      <div class="ai-options">
+        <label class="consent"
+          ><input type="checkbox" id="ai-consent" />I consent to sending this
+          test audio to OpenAI for live transcription. Optional, may incur
+          charges.</label
+        >
+        <label
+          >Language
+          <select id="ai-language">
+            <option value="auto">Automatic</option>
+            <option value="ne">Nepali</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+            <option value="mixed">Mixed · NE / EN / HI</option>
+          </select></label
+        >
+      </div>
       <div class="layout">
         <section class="recorder" aria-label="Microphone controls">
           <div class="row">
@@ -94,6 +111,36 @@
         <div>Recording<strong id="processing">Idle</strong></div>
         <div>Wasabi upload<strong id="upload">Waiting</strong></div>
         <div>PostgreSQL<strong id="database">Waiting</strong></div>
+      </section>
+      <section class="card transcript">
+        <div class="row">
+          <h2>Live transcription</h2>
+          <span id="ai-status" role="status">Optional</span>
+        </div>
+        <div class="ai-info">
+          <span>OpenAI <b id="ai-connection">Offline</b></span>
+          <span>Model <b id="ai-model">—</b></span>
+          <span>First text <b id="ai-first">—</b></span>
+          <span>Finalization <b id="ai-final">—</b></span>
+          <span>Audio <b id="ai-duration">0 s</b></span>
+        </div>
+        <p id="ai-error" role="alert"></p>
+        <div id="ai-scroll" tabindex="0" aria-label="Transcript text">
+          <p id="ai-text">
+            Enable transcription before recording. Text stays on this page until
+            cleared or reloaded.
+          </p>
+          <p id="ai-partial"></p>
+        </div>
+        <div class="row ai-tools">
+          <label
+            ><input type="checkbox" id="ai-follow" checked /> Auto-scroll</label
+          >
+          <button class="secondary" id="ai-copy" disabled>
+            Copy transcript
+          </button>
+          <button class="secondary" id="ai-clear">Clear transcript</button>
+        </div>
       </section>
       <section class="card metrics">
         <div class="row">

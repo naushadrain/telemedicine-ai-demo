@@ -9,7 +9,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
+import { OpenAIRealtimeService } from '../src/modules/realtime-transcription/openai-realtime.service.js';
 import { FindOperator, type DataSource, type Repository } from 'typeorm';
 import { Recording } from '../src/database/entities/recording.entity.js';
 import {
@@ -158,6 +159,7 @@ beforeEach(async () => {
   }
   vi.stubEnv('RECORDING_DIR', dir);
   vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('OPENAI_REALTIME_ENABLED', 'false');
   vi.stubEnv('RECORDING_MAX_PCM_BYTES', '30000000');
   vi.stubEnv('RECORDING_MAX_SECONDS', '3600');
   config = { enabled: true, bucket: 'synthetic' } as WasabiConfig;
@@ -210,7 +212,18 @@ async function connect(cookie?: string) {
     socket.send(JSON.stringify({ event, data }));
     return next();
   }
-  expect((await next()).event).toBe('connected');
+  const connected = await next();
+  expect(connected.event).toBe('connected');
+  if (cookie && !live) {
+    expect(connected.data.transcriptionEnabled).toBe(
+      process.env.OPENAI_REALTIME_ENABLED === 'true',
+    );
+    expect(connected.data.transcriptionModel).toBe(
+      process.env.OPENAI_REALTIME_TRANSCRIPTION_MODEL ?? 'gpt-live-transcribe',
+    );
+  } else if (!cookie) {
+    expect(connected.data).not.toHaveProperty('transcriptionEnabled');
+  }
   const begin = () => send('audio:start', { persist: true, consent: true });
   const chunk = (sessionId: string, index: number, b: Buffer) =>
     send('audio:chunk', {
@@ -395,6 +408,222 @@ it('requires a valid browser identity and explicit consent', async () => {
     'CONSENT_REQUIRED',
   );
   expect(db.insert).not.toHaveBeenCalled();
+});
+
+describe('parallel transcription', () => {
+  let server: WebSocketServer;
+  let ai: OpenAIRealtimeService;
+  let frames: Buffer[][];
+  let providers: WebSocket[];
+  beforeEach(async () => {
+    await app.close();
+    vi.stubEnv('OPENAI_REALTIME_ENABLED', 'true');
+    vi.stubEnv('OPENAI_API_KEY', 'dummy-test-credential');
+    await launch(db);
+    ai = app.get(OpenAIRealtimeService);
+    frames = [];
+    providers = [];
+    server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('No test socket');
+    vi.spyOn(ai, 'openSocket').mockImplementation(
+      () => new WebSocket('ws://127.0.0.1:' + addr.port),
+    );
+    server.on('connection', (ws) => {
+      const id = providers.push(ws) - 1;
+      const audio: Buffer[] = [];
+      frames.push(audio);
+      ws.on('message', (raw) => {
+        const event = JSON.parse((raw as Buffer).toString());
+        const send = (type: string, extra: object) =>
+          ws.send(JSON.stringify({ type, ...extra }));
+        if (event.type === 'session.update')
+          send('session.updated', { session: event.session });
+        if (event.type === 'input_audio_buffer.append') {
+          audio.push(Buffer.from(event.audio, 'base64'));
+          if (audio.length === 1)
+            send('conversation.item.input_audio_transcription.delta', {
+              item_id: 'turn',
+              delta: 'Synthetic ' + id,
+            });
+        }
+        if (event.type === 'input_audio_buffer.commit') {
+          send('input_audio_buffer.committed', {
+            item_id: 'turn',
+            previous_item_id: null,
+          });
+          send('conversation.item.input_audio_transcription.completed', {
+            item_id: 'turn',
+            transcript: 'Synthetic ' + id,
+            usage: { type: 'tokens', total_tokens: 7 },
+          });
+        }
+      });
+    });
+  });
+  afterEach(async () => {
+    for (const ws of providers) ws.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    vi.restoreAllMocks();
+  });
+  async function beginLive() {
+    const c = await connect(await identity());
+    const started = await c.send('audio:start', {
+      consent: true,
+      persist: true,
+      transcriptionConsent: true,
+      language: 'ne',
+    });
+    expect(started.event).toBe('audio:started');
+    const sessionId = String(started.data.sessionId);
+    const recordingId = String(started.data.recordingId);
+    for (const event of ['transcription:connecting', 'transcription:ready'])
+      expect(await c.next()).toMatchObject({
+        event,
+        data: { recordingId, sessionId },
+      });
+    return { ...c, sessionId, recordingId };
+  }
+  it('requires ownership and separate AI consent', async () => {
+    const anon = await connect();
+    expect(
+      (
+        await anon.send('audio:start', {
+          consent: true,
+          persist: true,
+          transcriptionConsent: true,
+        })
+      ).data.code,
+    ).toBe('UNAUTHORIZED');
+    const c = await connect(await identity());
+    expect((await c.begin()).event).toBe('audio:started');
+    expect(ai.activeCount).toBe(0);
+    expect(providers).toHaveLength(0);
+  });
+  it('isolates overlapping sessions and forwards only accepted frames once', async () => {
+    const one = await beginLive(),
+      two = await beginLive();
+    expect(ai.activeCount).toBe(2);
+    await Promise.all(
+      [one, two].map(async (c, i) => {
+        const first = Buffer.alloc(12000, 10 + i);
+        expect((await c.begin()).data.code).toBe('SESSION_ALREADY_ACTIVE');
+        expect((await c.chunk(c.sessionId, 1, first)).data.code).toBe(
+          'OUT_OF_ORDER_CHUNK',
+        );
+        expect((await c.chunk(c.sessionId, 0, first)).event).toBe('audio:ack');
+        expect(await c.next()).toMatchObject({
+          event: 'transcription:delta',
+          data: { sessionId: c.sessionId, delta: 'Synthetic ' + i },
+        });
+        expect((await c.chunk(c.sessionId, 0, first)).data.code).toBe(
+          'DUPLICATE_CHUNK',
+        );
+        expect((await c.chunk(c.sessionId, 1, pcm.subarray(12000))).event).toBe(
+          'audio:ack',
+        );
+        const stop = await c.send('audio:stop', { sessionId: c.sessionId });
+        expect(stop).toMatchObject({
+          event: 'audio:stopped',
+          data: { totalChunks: 2 },
+        });
+        const events = [];
+        for (let count = 0; count < 5; count++) events.push(await c.next());
+        const result = events.find(
+          (e) => e.event === 'transcription:completed',
+        )?.data;
+        expect(result).toMatchObject({
+          sessionId: c.sessionId,
+          recordingId: c.recordingId,
+          transcript: 'Synthetic ' + i,
+          segmentCount: 1,
+          bytesForwarded: 18000,
+          chunksForwarded: 2,
+        });
+        expect(events.some((e) => e.event === 'recording:completed')).toBe(
+          true,
+        );
+        expect(frames[i]).toEqual([first, pcm.subarray(12000)]);
+        expect(db.rows.get(c.recordingId)).toMatchObject({
+          status: 'COMPLETED',
+          pcmBytes: 18000,
+        });
+        expect(
+          (await c.send('audio:stop', { sessionId: c.sessionId })).data.code,
+        ).toBe('SESSION_NOT_FOUND');
+        return result!;
+      }),
+    ).then((results) => {
+      expect(ai.activeCount).toBe(0);
+      const { transcript: _text, segmentIds: _ids, ...metrics } = results[0];
+      console.log({
+        ...metrics,
+        chunksAcknowledged: 2,
+        provider: 'Mock OpenAI',
+        upload: 'Mock Wasabi verified',
+        database: 'Mock repository committed',
+        activeSessions: ai.activeCount,
+        result: 'PASS',
+      });
+    });
+  });
+  it('preserves storage after an OpenAI disconnect', async () => {
+    const c = await beginLive();
+    providers[0].terminate();
+    expect((await c.next()).event).toBe('transcription:interrupted');
+    expect((await c.chunk(c.sessionId, 0, pcm.subarray(0, 12000))).event).toBe(
+      'audio:ack',
+    );
+    await c.send('audio:stop', { sessionId: c.sessionId });
+    for (const event of [
+      'recording:processing',
+      'recording:uploading',
+      'recording:completed',
+    ])
+      expect((await c.next()).event).toBe(event);
+    expect(ai.activeCount).toBe(0);
+  });
+  it('finishes transcription after upload failure', async () => {
+    const c = await beginLive();
+    mockStorage.uploadRecording.mockRejectedValueOnce(
+      new Error('storage offline'),
+    );
+    await c.chunk(c.sessionId, 0, pcm.subarray(0, 12000));
+    await c.next();
+    await c.send('audio:stop', { sessionId: c.sessionId });
+    const events = [];
+    for (let i = 0; i < 5; i++) events.push((await c.next()).event);
+    expect(events).toContain('recording:failed');
+    expect(events).toContain('transcription:completed');
+  });
+  it('marks transport-only ACKs after disk failure and finishes the healthy transcript', async () => {
+    const c = await beginLive();
+    vi.spyOn(service, 'append').mockRejectedValueOnce(new Error('disk'));
+    expect((await c.chunk(c.sessionId, 0, pcm.subarray(0, 12000))).event).toBe(
+      'recording:failed',
+    );
+    expect(await c.next()).toMatchObject({
+      event: 'audio:ack',
+      data: { recordingAccepted: false },
+    });
+    expect((await c.next()).event).toBe('transcription:delta');
+    expect(
+      (await c.send('audio:stop', { sessionId: c.sessionId })).data
+        .recordingStatus,
+    ).toBe('FAILED');
+    expect((await c.next()).event).toBe('transcription:segment');
+    expect((await c.next()).event).toBe('transcription:completed');
+    expect(objects.size).toBe(0);
+  });
+  it('closes provider and releases active transcription on browser disconnect', async () => {
+    const c = await beginLive();
+    c.socket.terminate();
+    await vi.waitFor(() => expect(ai.activeCount).toBe(0));
+    await vi.waitFor(() =>
+      expect(providers[0].readyState).toBe(WebSocket.CLOSED),
+    );
+  });
 });
 
 it('rejects gaps, duplicate data and unaligned PCM without counting invalid bytes', async () => {
