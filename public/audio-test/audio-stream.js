@@ -92,6 +92,30 @@ export class AudioStream {
     }
     const s = this.stats;
     if (event === 'audio:ack') return this.acknowledge(data);
+    if (
+      typeof event === 'string' &&
+      (event.startsWith('full-transcription:') ||
+        event === 'transcription-comparison:completed')
+    ) {
+      if (
+        data?.recordingId === s.recordingId &&
+        data?.sessionId === s.sessionId
+      )
+        this.hooks.fullEvent?.(event, data);
+      return;
+    }
+    if (typeof event === 'string' && event.startsWith('medical-report:')) {
+      if (
+        !this.reportPending ||
+        data?.sessionId !== s.sessionId ||
+        data.recordingId !== s.recordingId
+      )
+        return;
+      const kind = event.slice('medical-report:'.length);
+      if (kind === 'failed' || kind === 'saved') this.reportPending = false;
+      this.hooks.report(kind, data);
+      return this.settle();
+    }
     if (typeof event === 'string' && event.startsWith('transcript:')) {
       if (
         !this.savePending ||
@@ -154,6 +178,7 @@ export class AudioStream {
           return this.finish('INVALID_MESSAGE');
         this.hooks.progress(data.status, s.recordingId);
         this.recordingResult = '';
+        this.hooks.fullSaved?.(s.recordingId);
         return this.settle();
       }
       if (
@@ -175,8 +200,13 @@ export class AudioStream {
           ? {
               persist: true,
               consent: true,
+              ...(this.hooks.fullAudio && { fullAudio: this.hooks.fullAudio }),
               ...(this.aiPending && {
                 transcriptionConsent: true,
+                ...(this.hooks.scribeConsent && {
+                  scribeConsent: true,
+                  reportLanguage: this.hooks.reportLanguage,
+                }),
                 language: this.hooks.language || 'auto',
               }),
             }
@@ -201,6 +231,8 @@ export class AudioStream {
         )
           return this.finish('RECORDING_FAILED');
         s.recordingId = data.recordingId;
+        this.reportPending =
+          this.hooks.scribeConsent && data.medicalScribe === true;
         this.savePending =
           this.aiPending && data.transcriptPersistence === true;
         this.hooks.progress('RECORDING', s.recordingId);
@@ -233,6 +265,7 @@ export class AudioStream {
     if (
       this.phase === 'saving' &&
       !this.aiPending &&
+      !this.reportPending &&
       !this.savePending &&
       this.recordingResult !== undefined
     )
@@ -354,6 +387,12 @@ export class AudioStream {
 
   finish(code) {
     if (this.phase === 'closed') return;
+    if (this.reportPending) {
+      this.reportPending = false;
+      this.hooks.report('disconnected', {
+        recordingId: this.stats.recordingId,
+      });
+    }
     if (this.savePending) {
       this.savePending = false;
       this.hooks.persistence('save-failed', {

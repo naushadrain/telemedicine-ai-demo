@@ -1,6 +1,109 @@
 ﻿* {
   box-sizing: border-box;
 }
+.full-audio {
+  margin-top: 20px;
+}
+.pass-history {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.pass-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 12px 0;
+}
+.pass-columns article {
+  background: #f2f7f8;
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+.pass-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 340px;
+  overflow: auto;
+  line-height: 1.75;
+}
+.pass-text mark {
+  background: #ffdf95;
+  color: #503503;
+}
+.pass-history textarea {
+  width: 100%;
+  min-height: 140px;
+  padding: 12px;
+  font: inherit;
+}
+.pass-history button {
+  margin: 4px;
+}
+.pass-history p,
+.full-audio p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 680px) {
+  .pass-columns {
+    grid-template-columns: 1fr;
+  }
+}
+.scribe,
+.report-history {
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+.report-history {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.report-history:empty {
+  display: none;
+}
+.clinical-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 10px;
+  margin: 15px 0;
+  align-items: start;
+}
+.clinical-grid details {
+  border: 1px solid #cbdad7;
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.clinical-grid summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.clinical-grid .populated {
+  background: #edf9f4;
+  color: #164538;
+}
+.clinical-item {
+  padding: 8px 0;
+  border-top: 1px solid #cbdad7;
+  margin-top: 8px;
+}
+.clinical-item blockquote {
+  margin: 8px 0;
+  border-left: 3px solid #367765;
+  padding-left: 10px;
+}
+.draft-notice {
+  background: #fff3d6;
+  color: #71440a;
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 14px;
+}
+#scribe-metrics {
+  font-size: 14px;
+  color: var(--muted);
+}
 .ai-options,
 .ai-info,
 .ai-tools {

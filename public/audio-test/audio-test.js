@@ -1,11 +1,15 @@
 import { AudioStream, counters } from './audio-stream.js';
+import { fullPanel } from './full-audio.js';
 import { MAX_PENDING } from './pcm.js';
 import { transcriptPanel } from './live-transcript.js';
+import { scribePanel } from './scribe.js';
 
 const el = (id) => document.getElementById(id);
 const start = el('start');
 const consent = el('consent');
 const panel = transcriptPanel(el);
+const scribe = scribePanel(el);
+const full = fullPanel(el);
 const stop = el('stop');
 const canvas = el('wave');
 const pen = canvas.getContext('2d');
@@ -228,6 +232,8 @@ function complete(run, code, stats) {
   if (stats.recordingId) el('refresh').click();
   const ready = () => {
     panel.unlock();
+    scribe?.unlock();
+    full?.unlock();
     closing = false;
     consent.disabled = false;
     consent.checked = false;
@@ -334,6 +340,7 @@ async function setup(run) {
     run.media = media;
     run.track = media.getAudioTracks()[0];
     if (!run.track) throw new Error();
+    full?.mic(run.track.getSettings?.() ?? {}, run.context.sampleRate);
     status('permission', 'Granted', true);
     const interrupted = () => {
       if (run.phase !== 'draining') fail(run, 'CAPTURE_INTERRUPTED');
@@ -369,6 +376,8 @@ async function setup(run) {
     run.stream = new AudioStream(socket, {
       persist: true,
       transcribe: run.transcribe,
+      ...run.scribe,
+      ...run.full,
       language: run.language,
       transcript: panel.receive,
       persistence: (kind, data) => panel.persistence(kind, data),
@@ -392,7 +401,12 @@ start.onclick = () => {
   if (current || closing || !consent.checked) return;
   consent.disabled = true;
   progress('Starting');
-  current = { phase: 'setup', ...panel.start() };
+  current = {
+    phase: 'setup',
+    ...panel.start(),
+    scribe: scribe?.start(),
+    full: full?.start(),
+  };
   start.disabled = true;
   stop.disabled = false;
   timer(0);

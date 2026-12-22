@@ -1,3 +1,5 @@
+import { reportControls } from './scribe.js';
+import { fullControls } from './full-audio.js';
 const el = (id) => document.getElementById(id);
 const records = el('records');
 const limit = 5;
@@ -246,6 +248,8 @@ function entry(row) {
   }
   if (row.errorCode) info.append(element('p', row.errorCode, 'play-error'));
   transcriptView(row, item, controls);
+  if (row.transcriptAvailable) reportControls(row, item, controls);
+  if (row.status === 'COMPLETED') fullControls(row.id, item, controls);
   return item;
 }
 

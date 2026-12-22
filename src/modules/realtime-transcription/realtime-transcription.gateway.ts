@@ -1,4 +1,5 @@
 import { Logger, Inject, Optional } from '@nestjs/common';
+import { TranscriptionJobService } from '../transcription-optimization/transcription-job.service.js';
 import {
   ConnectedSocket,
   MessageBody,
@@ -31,6 +32,7 @@ interface ActiveSession {
   totalChunks: number;
   totalBytes: number;
   capture?: Capture;
+  fullAudio?: Record<string, unknown>;
   transcription?: TranscriptionSession;
   storageFailed?: boolean;
   deadline?: NodeJS.Timeout;
@@ -136,6 +138,9 @@ export class RealtimeTranscriptionGateway
     @Optional()
     @Inject(OpenAIRealtimeService)
     private readonly ai?: OpenAIRealtimeService,
+    @Optional()
+    @Inject(TranscriptionJobService)
+    private readonly full?: TranscriptionJobService,
   ) {}
   private activeCount = 0;
 
@@ -227,6 +232,9 @@ export class RealtimeTranscriptionGateway
       consent?: boolean;
       consultationId?: unknown;
       transcriptionConsent?: boolean;
+      fullAudio?: Record<string, unknown>;
+      scribeConsent?: boolean;
+      reportLanguage?: unknown;
       language?: unknown;
     },
   ) {
@@ -285,6 +293,7 @@ export class RealtimeTranscriptionGateway
       startTimeMs: performance.now(),
       totalChunks: 0,
       totalBytes: 0,
+      fullAudio: data?.fullAudio?.consent === true ? data.fullAudio : undefined,
     };
     if (capture) {
       if (data?.transcriptionConsent === true && this.ai)
@@ -293,6 +302,9 @@ export class RealtimeTranscriptionGateway
           sessionId,
           capture.row.id,
           data.language ?? 'auto',
+          data.scribeConsent === true && !active.fullAudio
+            ? { owner: capture.row.userId, language: data.reportLanguage }
+            : undefined,
         );
       active.deadline = setTimeout(
         () => {
@@ -316,7 +328,11 @@ export class RealtimeTranscriptionGateway
         ...(capture && {
           recordingId: capture.row.id,
           recordingStatus: 'RECORDING',
-          ...(active.transcription && { transcriptPersistence: true }),
+          ...(active.transcription && {
+            transcriptPersistence: true,
+            ...(data?.scribeConsent === true &&
+              !active.fullAudio && { medicalScribe: true }),
+          }),
         }),
       },
     };
@@ -457,7 +473,32 @@ export class RealtimeTranscriptionGateway
         void this.recordings!.finish(capture, (status) =>
           this.notify(client, capture, status),
         )
-          .then(() => this.notify(client, capture, 'COMPLETED'))
+          .then(() => {
+            this.notify(client, capture, 'COMPLETED');
+            if (!session.fullAudio || !this.full) return;
+            const { id, sessionId, userId } = capture.row;
+            const send = (event: string, info: Record<string, unknown>) => {
+              if (
+                client.readyState === Socket.OPEN &&
+                client.bufferedAmount < 512 * 1024
+              )
+                client.send(
+                  JSON.stringify({
+                    event,
+                    data: { ...info, sessionId, recordingId: id },
+                  }),
+                  () => {},
+                );
+            };
+            void this.full
+              .start(userId, id, session.fullAudio, false, send)
+              .catch(() =>
+                send('full-transcription:failed', {
+                  status: 'FAILED',
+                  errorCode: 'NOT_QUEUED',
+                }),
+              );
+          })
           .catch((error) =>
             this.notify(
               client,

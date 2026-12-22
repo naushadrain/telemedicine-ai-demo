@@ -175,6 +175,7 @@ it.each([
   ['hi', 'परीक्षण में तापमान ३७ दशमलव ५ डिग्री लिखा है।'],
   ['en', 'The synthetic test label reads amoxicillin 250 milligrams.'],
   ['mixed', 'आजको test label मा metformin 500 mg लिखा है।'],
+  ['ne-en', 'दुई हप्ता पछि follow-up।'],
   ['auto', 'Test 37.5 °C · तापमान'],
 ])(
   'preserves the scripted %s reference without translation or repeated drafts',
@@ -187,7 +188,9 @@ it.each([
         ? undefined
         : language === 'mixed'
           ? ['ne', 'en', 'hi']
-          : [language],
+          : language === 'ne-en'
+            ? ['ne', 'en']
+            : [language],
     );
     f.session.append(frame);
     f.send(prefix + 'delta', { item_id: 'one', delta: reference.slice(0, 8) });

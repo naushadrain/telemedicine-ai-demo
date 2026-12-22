@@ -1,5 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { WebSocket } from 'ws';
+import { MedicalScribeService } from '../medical-scribe/medical-scribe.service.js';
 import { OpenAIRealtimeConfig } from './openai-realtime.config.js';
 import {
   TranscriptPersistence,
@@ -18,6 +19,8 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     @Inject(OpenAIRealtimeConfig) readonly config: OpenAIRealtimeConfig,
     @Inject(TranscriptPersistence)
     private readonly persistence?: TranscriptPersistence,
+    @Inject(MedicalScribeService)
+    private readonly scribe?: MedicalScribeService,
   ) {}
 
   openSocket() {
@@ -36,6 +39,7 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     sessionId: string,
     recordingId: string,
     language: unknown,
+    report?: { owner: string; language: unknown },
   ) {
     const { model, enabled, maxActive } = this.config;
     let writer: TranscriptWriter | undefined;
@@ -98,15 +102,37 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     // WsAdapter must send audio:started before any AI events.
     setImmediate(() => {
       if (!session.active) return;
-      if (this.persistence)
-        writer = this.persistence.start(recordingId, model, (event, data) =>
-          send('transcript:' + event, data),
+      const onCommit =
+        report &&
+        this.scribe?.listen(
+          report.owner,
+          recordingId,
+          report.language,
+          (event, detail) => {
+            if (
+              client.readyState !== WebSocket.OPEN ||
+              client.bufferedAmount > 512 * 1024
+            )
+              return;
+            client.send(
+              JSON.stringify({
+                event: 'medical-report:' + event,
+                data: { sessionId, recordingId, ...detail },
+              }),
+              () => {},
+            );
+          },
         );
+      if (this.persistence)
+        writer = this.persistence.start(recordingId, model, (event, data) => {
+          send('transcript:' + event, data);
+          onCommit?.(event, data);
+        });
       if (!enabled) return session.fail('DISABLED');
       if (busy) return session.fail('SESSION_CAPACITY');
       if (
         typeof language !== 'string' ||
-        !['auto', 'mixed', 'en', 'ne', 'hi'].includes(language)
+        !['auto', 'mixed', 'ne-en', 'en', 'ne', 'hi'].includes(language)
       )
         return session.fail('INVALID_LANGUAGE');
       session.connect(() => this.openSocket(), language);

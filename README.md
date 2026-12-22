@@ -690,6 +690,18 @@ ACKs include `recordingAccepted: false` and the recording fails.
 See [live transcription](docs/live-transcription.md) for setup, event contracts,
 privacy limits and verification. Run `npm run test:audio-transcription` for local tests.
 
+## Phase 2.9.1 dual-pass transcription
+
+See [full-audio transcription and accuracy testing](docs/dual-pass-transcription.md)
+for setup, model settings, private retrieval, version history, reference scoring and measured results.
+Use synthetic speech and keep medical drafts disabled during evaluation.
+
+## Phase 2.9 medical drafts
+
+[Setup, API contracts and verification](docs/medical-scribe.md) cover the optional local scribe.
+Use synthetic speech only. The scribe is disabled by default and needs a separate consent.
+Every version requires clinician review.
+
 ## Phase 2.8 saved live transcripts
 
 Review `npm run migration:show`, apply the additive recording transcript migration

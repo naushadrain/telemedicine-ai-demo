@@ -134,9 +134,11 @@ export class TranscriptionSession {
         const languages =
           language === 'mixed'
             ? ['ne', 'en', 'hi']
-            : language === 'auto'
-              ? undefined
-              : [language];
+            : language === 'ne-en'
+              ? ['ne', 'en']
+              : language === 'auto'
+                ? undefined
+                : [language];
         this.send({
           type: 'session.update',
           session: {

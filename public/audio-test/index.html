@@ -50,9 +50,26 @@
             <option value="ne">Nepali</option>
             <option value="en">English</option>
             <option value="hi">Hindi</option>
+            <option value="ne-en">Nepali + English</option>
             <option value="mixed">Mixed · NE / EN / HI</option>
           </select></label
         >
+      </div>
+      <div class="ai-options">
+        <label class="consent"
+          ><input type="checkbox" id="scribe-consent" />I consent to sending
+          finalized synthetic transcripts to OpenAI for medical drafts and
+          saving versions in PostgreSQL. Requires live transcription and may
+          incur additional charges.</label
+        >
+        <label
+          >Report language
+          <select id="scribe-language">
+            <option value="en">English</option>
+            <option value="ne">Nepali</option>
+            <option value="original">Original</option>
+          </select>
+        </label>
       </div>
       <div class="layout">
         <section class="recorder" aria-label="Microphone controls">
@@ -148,6 +165,45 @@
           </button>
           <button class="secondary" id="ai-clear">Clear transcript</button>
         </div>
+      </section>
+      <section class="card full-audio" aria-labelledby="full-heading">
+        <h2 id="full-heading">Full audio transcription</h2>
+        <p>
+          Compare the saved WAV with live text. Listen to the recording to
+          resolve differences. Neither pass is a verified reference.
+        </p>
+        <div class="ai-options">
+          <label
+            >File model
+            <select id="full-model" disabled></select
+          ></label>
+          <label
+            >Spoken languages
+            <select id="full-language" disabled></select
+          ></label>
+          <label
+            ><input type="checkbox" id="full-terms" disabled /> Medical
+            vocabulary hints</label
+          >
+        </div>
+        <label class="consent"
+          ><input id="full-auto" type="checkbox" disabled /> I consent to
+          sending the saved synthetic WAV to OpenAI after this recording stops
+          and storing a separate transcript. Charges may apply.</label
+        >
+        <p id="full-status" role="status">Checking availability…</p>
+        <p id="mic-details"></p>
+        <div id="full-result"></div>
+      </section>
+      <section class="card scribe">
+        <h2>Realtime AI Medical Scribe</h2>
+        <p class="draft-notice">
+          AI-generated clinical draft. Requires clinician review. Not a
+          finalized medical record or prescription.
+        </p>
+        <p id="scribe-status" role="status">Analysis off</p>
+        <p id="scribe-metrics"></p>
+        <div id="scribe-cards" class="clinical-grid"></div>
       </section>
       <section class="card metrics">
         <div class="row">

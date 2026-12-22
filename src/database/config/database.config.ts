@@ -1,4 +1,9 @@
 import { Logger } from '@nestjs/common';
+import { TranscriptionVersion } from '../entities/transcription-version.entity.js';
+import {
+  MedicalReport,
+  MedicalReportVersion,
+} from '../entities/medical-report.entity.js';
 import { ConfigService } from '@nestjs/config';
 import type { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import type { PoolConfig } from 'pg';
@@ -91,6 +96,9 @@ export function databaseOptions(config = new ConfigService()) {
       Recording,
       RecordingTranscript,
       TranscriptSegment,
+      TranscriptionVersion,
+      MedicalReport,
+      MedicalReportVersion,
     ],
     autoLoadEntities: true,
     namingStrategy: new DatabaseNamingStrategy(),

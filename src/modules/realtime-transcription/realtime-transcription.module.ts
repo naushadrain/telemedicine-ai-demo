@@ -1,4 +1,5 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { TranscriptionOptimizationModule } from '../transcription-optimization/transcription-optimization.module.js';
 import { RecordingsModule } from '../recordings/recordings.module.js';
 import { AudioTestController } from './audio-test.controller.js';
 import { OpenAIRealtimeService } from './openai-realtime.service.js';
@@ -13,7 +14,7 @@ export class RealtimeTranscriptionModule {
   static withRecordings(): DynamicModule {
     return {
       module: RealtimeTranscriptionModule,
-      imports: [RecordingsModule],
+      imports: [RecordingsModule, TranscriptionOptimizationModule],
       providers: [OpenAIRealtimeConfig, OpenAIRealtimeService],
     };
   }
