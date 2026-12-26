@@ -32,6 +32,8 @@ export interface Metrics {
   outputTokens: number;
   queueSize: number;
   failedRequests: number;
+  reusedSegments?: number;
+  skippedFinalRequest?: boolean;
 }
 export interface Snapshot {
   clinicalData: Draft;

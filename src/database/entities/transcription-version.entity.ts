@@ -24,6 +24,8 @@ export interface Details {
   inputTokens?: number | null;
   outputTokens?: number | null;
   annotations?: Record<string, string[]>;
+  // Phase 2.9.2. Present only when provider log probabilities were requested.
+  lowProbability?: { segment: number; text: string; logprob: number }[] | null;
 }
 @Entity('recording_transcription_versions')
 @Index('idx_pass_history', ['recordingId', 'createdAt'])

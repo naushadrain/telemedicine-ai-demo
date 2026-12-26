@@ -62,6 +62,82 @@ describe('clinical JSON and evidence boundaries', () => {
       ).toThrow('UNSUPPORTED_EVIDENCE');
     },
   );
+  it('excludes complete unsupported entries without storing invented quotes or foreign IDs', () => {
+    const raw = {
+      patientInformation: null,
+      ...Object.fromEntries(sections.map((k) => [k, []])),
+      chiefComplaint: [
+        item('chiefComplaint', { description: 'तीन दिन' }),
+        item('chiefComplaint', {}),
+        item(
+          'chiefComplaint',
+          { description: 'invented words' },
+          { sourceSegmentId: 'unknown-private-id' },
+        ),
+      ],
+      prescription: [
+        item(
+          'prescription',
+          { name: 'TestOnly-X', strength: '5' },
+          { status: 'NEW' },
+        ),
+      ],
+    };
+    const sources = [source('तीन दिन. I prescribe TestOnly-X 50 mg')];
+    const draft = extract(
+      raw,
+      sources,
+      patient,
+      'ne',
+      false,
+      undefined,
+      'exclude',
+    );
+    expect(draft.chiefComplaint).toHaveLength(0);
+    expect(draft.sourceSegments[0].original).toBe(sources[0].text);
+    expect(
+      draft.warnings.some((w) => w.reason === 'UNSUPPORTED_TRANSLATION'),
+    ).toBe(true);
+    expect(draft.prescription).toEqual([]);
+    expect(
+      draft.warnings.filter((w) => w.reason === 'UNSUPPORTED_EVIDENCE'),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          section: 'chiefComplaint',
+          reason: 'UNSUPPORTED_EVIDENCE',
+          evidenceIssue: 'UNKNOWN_SEGMENT',
+          sourceSegmentIds: [],
+        },
+        {
+          section: 'chiefComplaint',
+          reason: 'UNSUPPORTED_EVIDENCE',
+          evidenceIssue: 'EMPTY_FINDING',
+          sourceSegmentIds: ['one'],
+        },
+        {
+          section: 'prescription',
+          reason: 'UNSUPPORTED_EVIDENCE',
+          evidenceIssue: 'QUOTE_MISMATCH',
+          sourceSegmentIds: ['one'],
+        },
+      ]),
+    );
+    expect(JSON.stringify(draft)).not.toMatch(
+      /invented words|unknown-private-id/,
+    );
+    expect(() =>
+      extract(
+        { ...raw, extra: true },
+        sources,
+        patient,
+        'ne',
+        false,
+        undefined,
+        'exclude',
+      ),
+    ).toThrow('INVALID_SCHEMA');
+  });
   it('never promotes prior medications or pending tests into new clinical actions or results', () => {
     expect(() =>
       report(
@@ -267,12 +343,12 @@ describe('clinical JSON and evidence boundaries', () => {
     ).toBe(true);
   });
   it.each(['तीन दिन', 'तीन दिनदेखि', 'mixed तीन days'])(
-    'preserves original terms in %s',
+    'preserves original terms in evidence only for %s',
     (description) => {
       expect(
         report({ chiefComplaint: [item('chiefComplaint', { description })] }, [
           source(description),
-        ]).chiefComplaint[0].details.description,
+        ]).sourceSegments[0].original,
       ).toBe(description);
     },
   );

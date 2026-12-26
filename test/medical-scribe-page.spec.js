@@ -41,7 +41,7 @@ it('requires both consents and resets the scribe selection on unlock', () => {
   el('scribe-consent').checked = true;
   expect(ui.start()).toMatchObject({
     scribeConsent: true,
-    reportLanguage: 'ne',
+    reportLanguage: 'en',
   });
 });
 it('renders all 20 sections, keeps evidence literal and ignores stale versions', () => {
@@ -63,9 +63,18 @@ it('renders all 20 sections, keeps evidence literal and ignores stale versions',
       ],
     });
   update(3, value);
+  update(3, 'duplicate');
   update(2, 'older');
+  report('section-updated', {
+    version: 3,
+    section: 'diagnosis',
+    data: [{ details: { description: 'Synthetic' } }],
+  });
+  expect(
+    cards[15].childNodes[1].childNodes[0].childNodes[0].textContent,
+  ).toContain('Synthetic');
   const complaint = cards[1];
-  expect(complaint.childNodes[0].textContent).toBe('मुख्य गुनासो');
+  expect(complaint.childNodes[0].textContent).toBe('Chief Complaint');
   const [details, evidence] = complaint.childNodes[1].childNodes[0].childNodes;
   expect(details.textContent).toContain(value);
   expect(evidence.textContent).toBe(value);
@@ -94,5 +103,39 @@ it('recovers a saved draft on socket interruption without rendering a previous s
   ui.unlock();
   ui.start();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(el('scribe-status').textContent).toBe('Analysis off');
+  expect(el('scribe-status').textContent).toContain('Disabled');
+});
+
+it('labels a saved partial draft for review and explains legacy evidence failures', async () => {
+  const { el, ui } = page();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'PARTIAL',
+        version: 3,
+        clinicalData: {
+          warnings: [
+            {
+              section: 'followUp',
+              reason: 'UNSUPPORTED_EVIDENCE',
+              evidenceIssue: 'QUOTE_MISMATCH',
+              sourceSegmentIds: ['valid'],
+            },
+          ],
+        },
+      }),
+    })),
+  );
+  ui.start().report('saved', { recordingId: 'recording', version: 3 });
+  await vi.waitFor(() =>
+    expect(el('scribe-status').textContent).toContain('Partial'),
+  );
+  expect(
+    el('scribe-cards').childNodes[19].childNodes[1].childNodes[0].textContent,
+  ).toContain('Finding excluded');
+  ui.unlock();
+  ui.start().report('failed', { code: 'UNSUPPORTED_EVIDENCE' });
+  expect(el('scribe-status').textContent).toContain('could not verify');
 });

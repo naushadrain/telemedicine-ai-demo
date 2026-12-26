@@ -1,0 +1,77 @@
+CASE en-conflicting-duration
+
+TRANSCRIPT (corrected, as sent)
+S1: This is my son Arjun. He is 8 years old.
+S2: He has had pain in the right ear for 2 days.
+S3: He has no allergies.
+S4: The right ear drum is red and bulging. It looks like an ear infection.
+S5: Give amoxicillin 250 mg three times a day for five days.
+S6: Ibuprofen syrup 5 ml if there is pain, up to three times a day.
+S7: Continue the amoxicillin for ten days.
+S8: Bring him back if the fever goes above 102 or there is discharge from the ear.
+
+AI-GENERATED DRAFT — REQUIRES DOCTOR VERIFICATION
+
+A. Patient Information
+- Patient name: Arjun (source S1)
+- Age: 8 years (source S1)
+- Gender: Male (source S1)
+- Consultation date and time: Not Mentioned
+
+B. Chief Complaints
+- The parent reports right ear pain for 2 days.
+  (patient (inferred) · source S2)
+
+C. History of Present Illness
+- Not Mentioned
+
+D. Past Medical History
+- [allergy] The parent reports that the patient has no allergies.
+  (patient (inferred) · source S3)
+
+E. Clinical Findings
+- [examination] The right eardrum is red and bulging.
+  (doctor (inferred) · source S4)
+
+F. Laboratory and Diagnostic Tests
+- Not Mentioned
+
+G. Clinical Assessment
+- [provisional diagnosis] The doctor suspects an ear infection.
+  (doctor (inferred) · source S4)
+
+H. Medical Prescription
+- The doctor instructed amoxicillin 250 mg 3 times a day for 5 days.
+  medicine: amoxicillin; strength: Not Mentioned; dosage: 250 mg; frequency: 3 times a day; duration: 5 days; route: Not Mentioned; instructions: Not Mentioned
+  (Conflicting Information · doctor (inferred) · source S5 · checks: CONFLICTING_MEDICATION_INSTRUCTIONS)
+- The doctor instructed ibuprofen syrup 5 ml for pain, up to 3 times a day.
+  medicine: Ibuprofen syrup; strength: Not Mentioned; dosage: 5 ml; frequency: Up to 3 times a day; duration: Not Mentioned; route: Not Mentioned; instructions: If there is pain.
+  (Requires Doctor Verification · doctor (inferred) · source S6 · checks: MISSING_DURATION)
+- The doctor instructed continuation of amoxicillin for 10 days.
+  medicine: amoxicillin; strength: Not Mentioned; dosage: Not Mentioned; frequency: Not Mentioned; duration: 10 days; route: Not Mentioned; instructions: Continue the amoxicillin.
+  (Requires Doctor Verification · doctor (inferred) · source S7 · checks: MISSING_DOSE, MISSING_FREQUENCY, CONFLICTING_MEDICATION_INSTRUCTIONS)
+
+I. Medical Advice
+- Not Mentioned
+
+J. Follow-up Plan
+- [warning sign] The doctor advised returning if the fever goes above 102.
+  (Requires Doctor Verification · doctor (inferred) · source S8)
+- [warning sign] The doctor advised returning if there is discharge from the ear.
+  (doctor (inferred) · source S8)
+
+Uncertain Information
+- conflict: The prescribed amoxicillin duration is conflicting, with instructions for both 5 days and 10 days. (source S5, S7)
+- incomplete instruction: The ibuprofen syrup concentration and treatment duration were not specified. (source S6)
+- missing detail: The temperature unit for the fever threshold of 102 was not specified. (source S8)
+
+Medical Verification Warnings
+- INCOMPLETE_PRESCRIPTION: duration (source S6)
+- INCOMPLETE_PRESCRIPTION: dose (source S7)
+- INCOMPLETE_PRESCRIPTION: frequency (source S7)
+- CONFLICTING_MEDICATION_INSTRUCTIONS: Amoxicillin (source S5, S7)
+
+Speaker roles are inferred from wording. No speaker separation was available.
+
+EXPECTED (manual)
+Arjun, 8 years, male (son). Right ear pain 2 days. No known allergies. Right eardrum red and bulging; doctor's provisional impression ear infection. Amoxicillin 250 mg three times daily: duration stated as 5 days and later 10 days — Conflicting Information, Requires Doctor Verification. Ibuprofen syrup 5 ml as needed for pain up to three times daily. Return for fever above 102 or ear discharge.

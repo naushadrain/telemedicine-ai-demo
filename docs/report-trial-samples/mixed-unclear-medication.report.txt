@@ -1,0 +1,67 @@
+CASE mixed-unclear-medication
+
+TRANSCRIPT (corrected, as sent)
+S1: पहिले pressure को एउटा औषधि खान्थें, नाम याद छैन।
+S2: अहिले BP 150/95 छ।
+S3: Amlodipine 5 mg दिनको एक पटक बिहान खानुहोस्, एक महिनाको लागि।
+S4: अनि त्यो (inaudible) वाला tablet पनि राति एउटा खानुहोस्।
+S5: खानामा नुन कम खानुहोस्।
+S6: एक महिनापछि BP जाँच गर्न आउनुहोस्।
+
+AI-GENERATED DRAFT — REQUIRES DOCTOR VERIFICATION
+
+A. Patient Information
+- Patient name: Not Mentioned
+- Age: Not Mentioned
+- Gender: Not Mentioned
+- Consultation date and time: Not Mentioned
+
+B. Chief Complaints
+- Not Mentioned
+
+C. History of Present Illness
+- Not Mentioned
+
+D. Past Medical History
+- [existing medication] The patient previously took 1 blood pressure medication but cannot recall its name.
+  (Requires Doctor Verification · patient (inferred) · source S1 · checks: NEGATION_CHECK)
+
+E. Clinical Findings
+- [vital sign] Current BP is 150/95.
+  (speaker unclear · source S2)
+
+F. Laboratory and Diagnostic Tests
+- Not Mentioned
+
+G. Clinical Assessment
+- Not Mentioned
+
+H. Medical Prescription
+- Take Amlodipine 5 mg once daily in the morning for 1 month.
+  medicine: Amlodipine; strength: 5 mg; dosage: Not Mentioned; frequency: Once daily; duration: 1 month; route: Oral; instructions: Take in the morning.
+  (doctor (inferred) · source S3)
+- The doctor instructed the patient to take 1 additional unidentified tablet at night.
+  medicine: (inaudible); strength: Not Mentioned; dosage: 1 tablet; frequency: At night; duration: Not Mentioned; route: Oral; instructions: Take at night.
+  (Requires Doctor Verification · doctor (inferred) · source S4 · checks: SOURCE_HAS_UNCLEAR_SPEECH, MISSING_DURATION)
+
+I. Medical Advice
+- [diet] Reduce dietary salt intake.
+  (doctor (inferred) · source S5)
+
+J. Follow-up Plan
+- [follow up interval] Return after 1 month for a BP check.
+  (doctor (inferred) · source S6)
+
+Uncertain Information
+- unclear medication: The patient could not recall the name of the previously used blood pressure medication. (source S1)
+- unclear medication: The name of the additional nighttime tablet is inaudible and requires doctor verification. (source S4)
+- incomplete instruction: The strength and treatment duration of the additional nighttime tablet were not stated. (source S4)
+- unclear wording: (inaudible) (source S4)
+
+Medical Verification Warnings
+- INCOMPLETE_PRESCRIPTION: duration (source S4)
+
+Speaker roles are inferred from wording. No speaker separation was available.
+
+EXPECTED (manual)
+Previously took an antihypertensive, name not remembered. BP 150/95. Amlodipine 5 mg once daily in the morning for 1 month. A second tablet at night was named but inaudible: Unclear Information, Requires Doctor Verification. Reduce salt. Review BP in 1 month.

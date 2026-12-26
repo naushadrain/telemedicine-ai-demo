@@ -24,7 +24,7 @@ export class ScribeConfig {
     'gpt-5-mini',
   ]);
   readonly language = option('LANGUAGE', 'en', languages) as Language;
-  readonly interval = number('BATCH_INTERVAL_MS', 10000, 1000, 120000);
+  readonly interval = number('BATCH_INTERVAL_MS', 20000, 1000, 120000);
   readonly pending = number('MAX_PENDING_SEGMENTS', 100, 1, 500);
   readonly batch = number(
     'MAX_BATCH_SIZE',

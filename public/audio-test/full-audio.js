@@ -335,7 +335,10 @@ export function fullControls(id, item, controls) {
       () => action === run && box.isConnected,
     );
   }
-  button(controls, 'Full Audio Transcription', () => start());
+  const full = button(controls, 'Full Audio Transcription', async () => {
+    await start();
+    item.dispatchEvent(new Event('sources-changed'));
+  });
   async function view(page = 1) {
     const run = ++action;
     const r = await api(id + '/transcriptions?page=' + page);
@@ -362,17 +365,22 @@ export function fullControls(id, item, controls) {
     }
     if (page > 1) button(versions, 'Newer', () => view(page - 1));
     if (page * 10 < r.total) button(versions, 'Older', () => view(page + 1));
-    const v = r.versions.find((x) => x.type === 'FULL_AUDIO') ?? r.versions[0];
+    const v =
+      r.versions.find(
+        (x) => x.type === 'FULL_AUDIO' && x.status === 'COMPLETED',
+      ) ??
+      r.versions.find((x) => x.status === 'COMPLETED') ??
+      r.versions[0];
     if (v) show(output, v);
     else output.append(node('p', 'No saved full transcript yet.'));
   }
-  button(controls, 'View Full Transcript', () => view());
-  button(controls, 'Compare Transcripts', async () => {
+  const viewButton = button(controls, 'View Full Transcript', () => view());
+  const compareButton = button(controls, 'Compare Transcripts', async () => {
     const run = ++action;
     const comparison = await api(id + '/transcription-comparison');
     if (run === action) compare(box, comparison);
   });
-  button(controls, 'Verify reference', () => {
+  const verify = button(controls, 'Verify Reference', () => {
     ++action;
     const text = node('textarea');
     text.setAttribute('aria-label', 'Manually verified transcript');
@@ -422,6 +430,10 @@ export function fullControls(id, item, controls) {
         ),
       });
       await view();
+      item.dispatchEvent(new Event('sources-changed'));
     });
   });
+  for (const control of [full, viewButton, compareButton, verify])
+    control.disabled = true;
+  return { full, view: viewButton, compare: compareButton, verify };
 }

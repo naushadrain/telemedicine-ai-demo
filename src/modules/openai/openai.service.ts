@@ -1,7 +1,9 @@
 import {
   BadGatewayException,
   GatewayTimeoutException,
+  Inject,
   Injectable,
+  Optional,
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -16,13 +18,25 @@ import {
 import type { TranscriptionResult } from '../transcription/interfaces/transcription-result.interface.js';
 import { OpenAiConfig } from './openai.config.js';
 import { OpenAiLimitException } from './openai-limit.exception.js';
+import {
+  AiBudgetService,
+  BudgetError,
+  budgetHttp,
+  failureCost,
+  type Reservation,
+} from './ai-budget.service.js';
 
 export const MAX_TRANSCRIPTION_BYTES = 25_000_000;
 
 @Injectable()
 export class OpenAiService {
   private readonly client?: OpenAI;
-  constructor(private readonly config: OpenAiConfig) {
+  constructor(
+    @Inject(OpenAiConfig) private readonly config: OpenAiConfig,
+    @Optional()
+    @Inject(AiBudgetService)
+    private readonly budget?: AiBudgetService,
+  ) {
     if (config.apiKey)
       this.client = new OpenAI({
         apiKey: config.apiKey,
@@ -35,6 +49,7 @@ export class OpenAiService {
   async transcribe(
     path: string,
     format: AudioMetadata['audioFormat'],
+    durationSeconds: number | null = null,
   ): Promise<TranscriptionResult> {
     if (!this.client)
       throw new ServiceUnavailableException('OpenAI is not configured.');
@@ -43,6 +58,22 @@ export class OpenAiService {
     });
     if (file.size > MAX_TRANSCRIPTION_BYTES)
       throw new PayloadTooLargeException();
+    // Phase 2.9.6. Without a known duration the cost cannot be bounded.
+    const estimate =
+      durationSeconds !== null && Number.isFinite(durationSeconds)
+        ? (this.budget?.audio(this.config.model, durationSeconds) ?? null)
+        : null;
+    let hold: Reservation | undefined;
+    try {
+      hold = await this.budget?.reserve(
+        'UPLOAD_TRANSCRIPTION',
+        this.config.model,
+        estimate,
+      );
+    } catch (e) {
+      if (e instanceof BudgetError) throw budgetHttp(e);
+      throw e;
+    }
     const signal = AbortSignal.timeout(this.config.timeout);
     try {
       const result = await this.client.audio.transcriptions.create(
@@ -55,9 +86,25 @@ export class OpenAiService {
         },
         { signal },
       );
+      const usage = result.usage?.type === 'tokens' ? result.usage : null;
+      if (hold) {
+        const seconds =
+          result.usage?.type === 'duration'
+            ? result.usage.seconds
+            : durationSeconds;
+        await this.budget!.commit(hold, {
+          audioMs: seconds === null ? null : Math.round(seconds * 1000),
+          inputTokens: usage?.input_tokens ?? null,
+          outputTokens: usage?.output_tokens ?? null,
+          costUsd:
+            seconds === null
+              ? null
+              : this.budget!.audio(this.config.model, seconds),
+        });
+        hold = undefined;
+      }
       if (!result.text?.trim())
         throw new UnprocessableEntityException('No speech was transcribed.');
-      const usage = result.usage?.type === 'tokens' ? result.usage : null;
       return {
         originalText: result.text,
         detectedLanguages:
@@ -66,6 +113,11 @@ export class OpenAiService {
         outputTokens: usage?.output_tokens ?? null,
       };
     } catch (error) {
+      if (hold)
+        await this.budget!.commit(hold, {
+          outcome: 'FAILED',
+          costUsd: signal.aborted ? null : failureCost(error),
+        });
       if (error instanceof UnprocessableEntityException) throw error;
       if (signal.aborted || error instanceof OpenAI.APIConnectionTimeoutError)
         throw new GatewayTimeoutException('Transcription request timed out.');

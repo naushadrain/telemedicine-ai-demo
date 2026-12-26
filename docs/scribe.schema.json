@@ -1,0 +1,258 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "annotations": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ne",
+              "hi",
+              "ne-en",
+              "mixed",
+              "unknown"
+            ]
+          },
+          "english": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uncertain": {
+            "type": "boolean"
+          },
+          "edits": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "original": {
+                  "type": "string"
+                },
+                "replacement": {
+                  "type": "string"
+                },
+                "uncertain": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "original",
+                "replacement",
+                "uncertain"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ref",
+          "language",
+          "english",
+          "uncertain",
+          "edits"
+        ]
+      }
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 160,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": [
+              "chiefComplaint",
+              "historyOfPresentIllness",
+              "pastMedicalHistory",
+              "surgicalHistory",
+              "medicationHistory",
+              "allergies",
+              "familyHistory",
+              "socialHistory",
+              "reviewOfSystems",
+              "vitalSigns",
+              "physicalExamination",
+              "investigationsRequested",
+              "investigationResults",
+              "clinicalAssessment",
+              "diagnosis",
+              "prescription",
+              "medicalAdvice",
+              "followUp",
+              "reviewRequired"
+            ]
+          },
+          "sourceSegmentId": {
+            "type": "string"
+          },
+          "replacesSourceSegmentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "polarity": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "DENIED",
+              "UNCERTAIN"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DOCUMENTED",
+              "UNKNOWN",
+              "RECOMMENDED",
+              "ORDERED",
+              "PENDING",
+              "COMPLETED",
+              "CANCELLED",
+              "PROVISIONAL",
+              "CONFIRMED",
+              "NEW",
+              "REPORTED",
+              "EXPLICIT_ABSENCE",
+              "POSITIVE",
+              "NEGATIVE",
+              "UNCERTAIN",
+              "UNASSESSED"
+            ]
+          },
+          "details": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "description",
+                    "secondary",
+                    "duration",
+                    "reason",
+                    "onset",
+                    "location",
+                    "severity",
+                    "character",
+                    "frequency",
+                    "associatedSymptoms",
+                    "aggravatingFactors",
+                    "relievingFactors",
+                    "progression",
+                    "disease",
+                    "chronicCondition",
+                    "hospitalization",
+                    "previousTreatment",
+                    "surgery",
+                    "date",
+                    "currentMedication",
+                    "previousMedication",
+                    "dosage",
+                    "adherence",
+                    "medicationUse",
+                    "medication",
+                    "food",
+                    "other",
+                    "reaction",
+                    "allergyHistory",
+                    "hereditaryCondition",
+                    "smoking",
+                    "alcohol",
+                    "diet",
+                    "exercise",
+                    "occupation",
+                    "lifestyle",
+                    "symptom",
+                    "bloodPressure",
+                    "heartRate",
+                    "temperature",
+                    "respiratoryRate",
+                    "oxygenSaturation",
+                    "height",
+                    "weight",
+                    "bmi",
+                    "appearance",
+                    "finding",
+                    "system",
+                    "observation",
+                    "name",
+                    "laboratory",
+                    "imaging",
+                    "procedure",
+                    "result",
+                    "unit",
+                    "referenceRange",
+                    "interpretation",
+                    "assessment",
+                    "differential",
+                    "uncertainty",
+                    "strength",
+                    "route",
+                    "timing",
+                    "instructions",
+                    "hydration",
+                    "rest",
+                    "investigations",
+                    "returnPrecautions",
+                    "unclearMedication",
+                    "missingDose",
+                    "missingFrequency",
+                    "ambiguousDiagnosis",
+                    "conflict",
+                    "uncertainSpeaker",
+                    "incomplete"
+                  ]
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "english": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "quote",
+                "english"
+              ]
+            }
+          }
+        },
+        "required": [
+          "section",
+          "sourceSegmentId",
+          "replacesSourceSegmentId",
+          "polarity",
+          "status",
+          "details"
+        ]
+      }
+    }
+  },
+  "required": [
+    "annotations",
+    "facts"
+  ]
+}

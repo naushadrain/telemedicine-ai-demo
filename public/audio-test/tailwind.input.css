@@ -1,0 +1,8 @@
+/* Keep the microphone controls' existing base styles. Generate only local page utilities. */
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' source(none);
+@source './index.html';
+
+@utility workspace {
+  @apply mx-auto w-full max-w-[88rem] px-4 sm:px-6 lg:px-10;
+}

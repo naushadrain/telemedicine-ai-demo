@@ -1,6 +1,4 @@
-const notice =
-  'AI-generated clinical draft. Requires clinician review. Not a finalized medical record or prescription.';
-const names = {
+export const names = {
   patientInformation: 'बिरामीको विवरण',
   chiefComplaint: 'मुख्य गुनासो',
   historyOfPresentIllness: 'हालको रोगको इतिहास',
@@ -22,89 +20,6 @@ const names = {
   followUp: 'पुनः जाँच',
   reviewRequired: 'समीक्षा आवश्यक',
 };
-const nepaliFields = {
-  patientId: 'बिरामी परिचय',
-  doctorId: 'चिकित्सक परिचय',
-  consultationId: 'परामर्श परिचय',
-  consultationDate: 'परामर्श मिति',
-  age: 'उमेर',
-  gender: 'लिङ्ग',
-  name: 'नाम',
-  description: 'विवरण',
-  secondary: 'अन्य गुनासो',
-  duration: 'अवधि',
-  reason: 'कारण',
-  onset: 'सुरुवात',
-  location: 'स्थान',
-  severity: 'गम्भीरता',
-  character: 'प्रकृति',
-  frequency: 'आवृत्ति',
-  associatedSymptoms: 'सम्बन्धित लक्षण',
-  aggravatingFactors: 'बढाउने कारक',
-  relievingFactors: 'कम गर्ने कारक',
-  progression: 'प्रगति',
-  disease: 'रोग',
-  chronicCondition: 'दीर्घकालीन अवस्था',
-  hospitalization: 'अस्पताल भर्ना',
-  previousTreatment: 'अघिल्लो उपचार',
-  surgery: 'शल्यक्रिया',
-  date: 'मिति',
-  currentMedication: 'हालको औषधि',
-  previousMedication: 'अघिल्लो औषधि',
-  dosage: 'मात्रा',
-  adherence: 'पालना',
-  medicationUse: 'औषधि प्रयोग',
-  medication: 'औषधि',
-  food: 'खाना',
-  other: 'अन्य',
-  reaction: 'प्रतिक्रिया',
-  allergyHistory: 'एलर्जीको इतिहास',
-  hereditaryCondition: 'वंशानुगत अवस्था',
-  smoking: 'धूम्रपान',
-  alcohol: 'मदिरा',
-  diet: 'आहार',
-  exercise: 'व्यायाम',
-  occupation: 'पेशा',
-  lifestyle: 'जीवनशैली',
-  symptom: 'लक्षण',
-  bloodPressure: 'रक्तचाप',
-  heartRate: 'मुटुको चाल',
-  temperature: 'तापक्रम',
-  respiratoryRate: 'श्वास दर',
-  oxygenSaturation: 'अक्सिजन स्तर',
-  height: 'उचाइ',
-  weight: 'तौल',
-  bmi: 'बीएमआई',
-  appearance: 'सामान्य अवस्था',
-  finding: 'निष्कर्ष',
-  system: 'प्रणाली',
-  observation: 'अवलोकन',
-  laboratory: 'प्रयोगशाला',
-  imaging: 'इमेजिङ',
-  procedure: 'प्रक्रिया',
-  result: 'नतिजा',
-  unit: 'एकाइ',
-  referenceRange: 'सन्दर्भ दायरा',
-  interpretation: 'व्याख्या',
-  assessment: 'मूल्याङ्कन',
-  differential: 'सम्भावित निदान',
-  uncertainty: 'अनिश्चितता',
-  strength: 'शक्ति',
-  route: 'प्रयोग विधि',
-  timing: 'समय',
-  instructions: 'निर्देशन',
-  hydration: 'तरल पदार्थ',
-  rest: 'आराम',
-  investigations: 'जाँच',
-  returnPrecautions: 'फर्कनुपर्ने अवस्था',
-  unclearMedication: 'अस्पष्ट औषधि',
-  missingDose: 'मात्रा खुलाइएको छैन',
-  missingFrequency: 'आवृत्ति खुलाइएको छैन',
-  ambiguousDiagnosis: 'अस्पष्ट निदान',
-  conflict: 'बाझिएको विवरण',
-  uncertainSpeaker: 'वक्ता अस्पष्ट',
-  incomplete: 'अपूर्ण',
-};
 function node(tag, text, style) {
   const result = document.createElement(tag);
   result.textContent = text ?? '';
@@ -114,13 +29,33 @@ function node(tag, text, style) {
 function title(key) {
   return key.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
 }
-function cards(root, language) {
+export function evidenceMessage(issue) {
+  switch (issue) {
+    case 'UNKNOWN_SEGMENT':
+      return 'Finding excluded. The cited segment was not in this transcript.';
+    case 'EMPTY_FINDING':
+      return 'Finding excluded. No supporting detail was provided.';
+    case 'QUOTE_MISMATCH':
+      return 'Finding excluded. A detail did not match the cited words or number exactly.';
+    default:
+      return 'The scribe could not verify a finding against the saved transcript.';
+  }
+}
+export function scribeError(code) {
+  if (code === 'UNSUPPORTED_EVIDENCE')
+    return (
+      evidenceMessage() +
+      ' Check the original transcript and earlier versions. Regenerate only after review.'
+    );
+  return code || 'Check the saved transcript.';
+}
+function cards(root) {
   const bodies = {};
   root.replaceChildren();
-  for (const [key, ne] of Object.entries(names)) {
+  for (const key of Object.keys(names)) {
     const box = node('details');
     const body = node('div', 'Not documented');
-    box.append(node('summary', language === 'ne' ? ne : title(key)), body);
+    box.append(node('summary', title(key)), body);
     root.append(box);
     bodies[key] = body;
   }
@@ -147,9 +82,13 @@ function cards(root, language) {
           line.append(
             node(
               'p',
-              (language === 'ne' ? (nepaliFields[k] ?? title(k)) : title(k)) +
+              title(k) +
                 ' · ' +
-                (v ?? 'Not documented'),
+                (v == null
+                  ? 'Not documented'
+                  : typeof v === 'object'
+                    ? JSON.stringify(v)
+                    : v),
             ),
           );
       fact.evidence?.forEach((text, i) =>
@@ -166,9 +105,12 @@ function cards(root, language) {
           'p',
           title(warning.section) +
             ' · ' +
-            warning.reason.replaceAll('_', ' ') +
-            ' · ' +
-            warning.sourceSegmentIds.join(', '),
+            (warning.evidenceIssue
+              ? evidenceMessage(warning.evidenceIssue)
+              : warning.reason.replaceAll('_', ' ')) +
+            (warning.sourceSegmentIds.length
+              ? ' · ' + warning.sourceSegmentIds.join(', ')
+              : ''),
           'draft-notice',
         ),
       );
@@ -178,7 +120,8 @@ function cards(root, language) {
       !!(
         data?.length ||
         warnings.length ||
-        (key === 'patientInformation' && data?.patientId)
+        (key === 'patientInformation' &&
+          Object.values(data ?? {}).some(Boolean))
       ),
     );
   }
@@ -233,7 +176,7 @@ function summary(data) {
         (m.firstUpdateMs ?? '—') +
         ' ms · Final ' +
         (m.finalizationMs ?? '—') +
-        ' ms · Failed requests ' +
+        ' ms · Provider failures ' +
         m.failedRequests +
         ' · Batch ' +
         m.batchMs +
@@ -245,189 +188,183 @@ function fill(show, draft) {
   for (const key of Object.keys(names))
     show(key, draft[key] ?? [], key === 'reviewRequired' ? draft.warnings : []);
 }
+let configuration;
+export function reportSettings() {
+  return (configuration ??= request('/audio-test/settings/reports'));
+}
+
 export function scribePanel(el) {
   const root = el('scribe-cards');
   if (!root || !document.createElement || !root.replaceChildren) return;
   const consent = el('scribe-consent'),
     language = el('scribe-language'),
     status = el('scribe-status'),
-    metrics = el('scribe-metrics');
-  let show = cards(root, language.value),
-    version = 0,
-    review = [],
-    generation = 0;
-  function report(kind, data) {
-    if (data.version < version) return;
-    version = data.version ?? version;
-    if (kind === 'section-updated') {
-      if (data.section === 'reviewRequired') review = data.data;
-      show(data.section, data.data);
-    } else if (kind === 'review-required') {
-      show('reviewRequired', review, data.warnings);
-    }
-    status.textContent =
-      'Analysis · ' +
-      kind +
-      ' ' +
-      (data.code || '') +
-      (data.warnings?.length
-        ? ' · ' + data.warnings.length + ' review flags'
-        : '');
-    metrics.textContent = summary(data);
-    if (kind === 'disconnected' || kind === 'saved') {
-      const run = generation;
-      async function refresh() {
-        for (let i = 0; i < 45 && run === generation; i++) {
-          const r = await request(
-            '/recordings/' + data.recordingId + '/report',
-          );
-          if (run !== generation || r.version < version) return;
-          if (r.clinicalData) fill(show, r.clinicalData);
-          metrics.textContent = summary(r);
-          if (!['PENDING', 'GENERATING'].includes(r.status)) {
-            status.textContent =
-              'Analysis · ' +
-              r.status +
-              ' · ' +
-              (r.clinicalData?.warnings.length ?? 0) +
-              ' review flags · Retrieved from database ' +
-              (r.errorCode ?? '');
-            return;
+    metrics = el('scribe-metrics'),
+    help = el('scribe-help');
+  let show = cards(root),
+    generation = 0,
+    locked = false,
+    config;
+  const state = (label, note) => {
+    status.textContent = label + (note ? ' · ' + note : '');
+    status.setAttribute?.('data-state', label.toLowerCase());
+  };
+  function ready() {
+    if (!config || locked) return;
+    if (!config.live) state('Disabled', config.reason);
+    else
+      state(
+        'Ready',
+        consent.checked && el('ai-consent').checked
+          ? 'Waiting for recording'
+          : 'Select both live transcription and scribe consent before recording.',
+      );
+  }
+  function session(run) {
+    let version = -1,
+      reportId,
+      recovering = false,
+      done = false,
+      review = [],
+      warnings = [];
+    const seen = new Set();
+    async function recover(id) {
+      if (recovering || !id) return;
+      recovering = true;
+      state('Analyzing', 'Checking the saved draft…');
+      for (let i = 0; i < 80 && run === generation; i++) {
+        try {
+          const r = await request('/recordings/' + id + '/report');
+          if (run !== generation || done) return;
+          if ((!reportId || reportId === r.reportId) && r.version >= version) {
+            version = r.version;
+            if (r.clinicalData) fill(show, r.clinicalData);
+            metrics.textContent = summary(r);
+            if (!['PENDING', 'GENERATING'].includes(r.status)) {
+              done = true;
+              if (r.status === 'PARTIAL') {
+                state(
+                  'Partial',
+                  'Saved for review. Check Review Required and the original transcript before using any finding.',
+                );
+                return;
+              }
+              state(
+                r.status === 'DRAFT' ? 'Completed' : 'Failed',
+                'Retrieved from database · ' +
+                  r.status +
+                  ' · ' +
+                  (r.clinicalData?.warnings?.length ?? 0) +
+                  ' review flags ' +
+                  (r.errorCode ? scribeError(r.errorCode) : ''),
+              );
+              return;
+            }
           }
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+        } catch {
+          // A disconnect can precede the first committed report row.
+          if (i >= 4) break;
         }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
       }
-      void refresh().catch(() => {
-        if (run === generation)
-          status.textContent +=
-            ' · Refresh recording history to check persistence.';
-      });
+      if (run === generation && !done)
+        state(
+          'Failed',
+          'Could not confirm the saved draft. Refresh recording history.',
+        );
     }
+    return (kind, data) => {
+      if (
+        run !== generation ||
+        done ||
+        (reportId && data.reportId && data.reportId !== reportId)
+      )
+        return;
+      reportId ??= data.reportId;
+      if (kind === 'disabled')
+        return state('Disabled', 'Live scribe unavailable for this recording.');
+      if (data.version < version) return;
+      if (kind === 'saved' || kind === 'disconnected') {
+        version = data.version ?? version;
+        return void recover(data.recordingId);
+      }
+      if (data.version > version) {
+        version = data.version;
+        seen.clear();
+      }
+      const key = kind + '/' + (data.section ?? '');
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (kind === 'section-updated') {
+        if (data.section === 'reviewRequired') review = data.data;
+        show(
+          data.section,
+          data.data,
+          data.section === 'reviewRequired' ? warnings : [],
+        );
+      } else if (kind === 'review-required') {
+        warnings = data.warnings ?? [];
+        show('reviewRequired', review, warnings);
+      }
+      metrics.textContent = summary(data);
+      if (kind === 'failed') {
+        done = true;
+        state('Failed', scribeError(data.code));
+      } else
+        state(
+          'Analyzing',
+          kind === 'finalizing'
+            ? 'Saving final draft…'
+            : 'Draft v' +
+                Math.max(0, version) +
+                ' · ' +
+                warnings.length +
+                ' review flags',
+        );
+    };
   }
   return {
+    async configure() {
+      config = { live: false, reason: 'Analysis settings unavailable.' };
+      try {
+        config = await reportSettings();
+        help.textContent = config.trial
+          ? 'Saved reports are available separately in Recording history. Select a completed transcript to generate a draft.'
+          : 'Live cards update only during a consented recording.';
+        consent.disabled = locked || !config.live;
+        consent.addEventListener('change', ready);
+        el('ai-consent').addEventListener('change', ready);
+        ready();
+      } catch {
+        consent.disabled = true;
+        state('Failed', 'Could not load analysis settings. Refresh this page.');
+      }
+    },
     start() {
-      generation++;
-      review = [];
-      version = 0;
-      show = cards(root, language.value);
-      const selected = consent.checked && el('ai-consent').checked;
-      status.textContent = selected
-        ? 'Waiting for transcript'
-        : consent.checked
-          ? 'Live transcription required'
-          : 'Analysis off';
+      locked = true;
+      show = cards(root);
+      const selected =
+        !consent.disabled && consent.checked && el('ai-consent').checked;
+      if (selected) state('Analyzing', 'Waiting for finalized speech…');
+      else
+        state(
+          'Disabled',
+          config?.reason ??
+            'Live analysis was not selected for this recording.',
+        );
       metrics.textContent = '';
       consent.disabled = language.disabled = true;
       return {
         scribeConsent: selected,
-        reportLanguage: language.value,
-        report,
+        reportLanguage: 'en',
+        report: session(++generation),
       };
     },
     unlock() {
+      locked = false;
       consent.checked = false;
-      consent.disabled = language.disabled = false;
+      consent.disabled = config ? !config.live : false;
+      language.disabled = true;
     },
   };
-}
-
-export function reportControls(row, item, controls) {
-  const body = node('div', null, 'report-history');
-  item.append(body);
-  let action = 0;
-  const path = '/recordings/' + row.id + '/report';
-  function button(label, fn, container = controls) {
-    const b = node('button', label, 'secondary');
-    b.onclick = async () => {
-      b.disabled = true;
-      try {
-        await fn();
-      } catch (e) {
-        body.append(node('p', e.message || 'Request failed.'));
-      } finally {
-        b.disabled = false;
-      }
-    };
-    container.append(b);
-  }
-  function render(data) {
-    body.replaceChildren(
-      node('p', notice, 'draft-notice'),
-      node('p', summary(data) + ' ' + (data.errorCode ?? '')),
-    );
-    if (!data.clinicalData) return;
-    const grid = node('div', null, 'clinical-grid');
-    fill(cards(grid, data.clinicalData.language), data.clinicalData);
-    const json = JSON.stringify({ ...data, notice }, null, 2);
-    button(
-      'Copy Report',
-      async () => {
-        await navigator.clipboard.writeText(json);
-        body.append(node('p', 'Draft copied.'));
-      },
-      body,
-    );
-    button(
-      'Download Report JSON',
-      () => {
-        const a = node('a');
-        a.download = 'draft-v' + data.version + '.json';
-        a.href = URL.createObjectURL(
-          new Blob([json], { type: 'application/json' }),
-        );
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      },
-      body,
-    );
-    body.append(grid);
-  }
-  async function view(token) {
-    for (let i = 0; i < 90 && token === action; i++) {
-      const report = await request(path);
-      if (token !== action) return;
-      render(report);
-      if (
-        !['PENDING', 'GENERATING'].includes(report.status) ||
-        !body.isConnected
-      )
-        return;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-  }
-  async function generate(regenerate) {
-    if (
-      !window.confirm(
-        'Send the saved synthetic transcript and any linked report sources to OpenAI and save an unapproved clinical draft? Charges may apply.',
-      )
-    )
-      return;
-    const token = ++action;
-    const target = regenerate
-      ? '/medical-reports/' + (await request(path)).reportId + '/regenerate'
-      : path;
-    await request(target, {
-      consent: true,
-      language: document.getElementById('scribe-language').value,
-    });
-    await view(token);
-  }
-  button('Generate Medical Report', () => generate(false));
-  button('View Medical Report', () => view(++action));
-  button('Regenerate Medical Report', () => generate(true));
-  async function versions(page) {
-    const token = ++action;
-    const id = (await request(path)).reportId;
-    const result = await request(
-      '/medical-reports/' + id + '/versions?page=' + page,
-    );
-    if (token !== action) return;
-    body.replaceChildren(node('p', notice, 'draft-notice'));
-    for (const v of result.items)
-      button('Version ' + v.version + ' · ' + v.status, () => render(v), body);
-    if (page > 1) button('Newer', () => versions(page - 1), body);
-    if (page * result.limit < result.total)
-      button('Older', () => versions(page + 1), body);
-  }
-  button('View Report Versions', () => versions(1));
 }

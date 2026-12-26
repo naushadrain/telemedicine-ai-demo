@@ -9,6 +9,7 @@ const start = el('start');
 const consent = el('consent');
 const panel = transcriptPanel(el);
 const scribe = scribePanel(el);
+scribe?.configure();
 const full = fullPanel(el);
 const stop = el('stop');
 const canvas = el('wave');

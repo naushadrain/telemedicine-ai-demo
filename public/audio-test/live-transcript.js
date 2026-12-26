@@ -9,6 +9,11 @@ const explanation = {
   CONNECT_TIMEOUT: 'OpenAI did not confirm the session in time.',
   FINALIZATION_TIMEOUT: 'Some final speech segments are missing.',
   EMPTY_AUDIO: 'No audio arrived.',
+  BUDGET_LIMIT:
+    'The application AI spending limit was reached. Recording continues; live text stops here.',
+  PRICE_UNKNOWN:
+    'No verified price is configured for the live model, so spending cannot be limited.',
+  BUDGET_UNAVAILABLE: 'AI spending could not be checked. Check the database.',
 };
 
 export function transcriptPanel(el) {
@@ -75,6 +80,10 @@ export function transcriptPanel(el) {
       });
       render();
       set('status', final ? 'Segment finalized' : 'Transcribing');
+    } else if (kind === 'limited') {
+      // Text received so far is still finalized and saved.
+      set('status', 'Finishing · limit reached');
+      set('error', data.code + ' — ' + (explanation[data.code] || ''));
     } else {
       set('connection', 'Closed');
       clear.disabled = false;

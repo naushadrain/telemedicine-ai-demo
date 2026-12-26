@@ -25,6 +25,11 @@ import {
 import { RealtimeTranscriptionModule } from '../src/modules/realtime-transcription/realtime-transcription.module.js';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.js';
 import { RecordingAccess } from '../src/modules/recordings/recording-access.js';
+import { MedicalModel } from '../src/modules/medical-scribe/medical-model.js';
+import {
+  sections,
+  type Source,
+} from '../src/modules/medical-scribe/clinical.js';
 import { TranscriptStore } from '../src/modules/recordings/transcript-store.js';
 import { TranscriptPersistence } from '../src/modules/recordings/transcript-persistence.js';
 import {
@@ -492,6 +497,118 @@ describe('parallel transcription', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     vi.restoreAllMocks();
   });
+  it.runIf(!!testUrl && !live)(
+    'streams a consented clinical section and retrieves the same version after stop',
+    async () => {
+      if (!testUrl || !new URL(testUrl).pathname.endsWith('_test'))
+        throw Error('Isolated test database required.');
+      const open = ai.openSocket.bind(ai);
+      await app.close();
+      vi.stubEnv('OPENAI_MEDICAL_SCRIBE_ENABLED', 'true');
+      dataSource = await initializeDatabase(
+        databaseOptions(
+          new ConfigService({
+            DATABASE_URL: testUrl,
+            DATABASE_SSL: process.env.TEST_DATABASE_SSL ?? 'true',
+          }),
+        ),
+      );
+      await launch(dataSource.getRepository(Recording));
+      vi.spyOn(app.get(OpenAIRealtimeService), 'openSocket').mockImplementation(
+        open,
+      );
+      const model = vi
+        .spyOn(app.get(MedicalModel), 'analyze')
+        .mockImplementation(async (payload) => {
+          const { segments } = payload as { segments: Source[] };
+          return {
+            patientInformation: null,
+            ...Object.fromEntries(sections.map((k) => [k, []])),
+            chiefComplaint: segments.map((s) => ({
+              sourceSegmentId: s.id,
+              replacesSourceSegmentId: null,
+              polarity: 'STATED',
+              status: 'DOCUMENTED',
+              details: {
+                description: s.text,
+                secondary: null,
+                duration: null,
+                reason: null,
+              },
+            })),
+          };
+        });
+      const cookie = await identity();
+      const settings = await request(base)
+        .get('/audio-test/settings/reports')
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(settings.body.live).toBe(true);
+      expect(JSON.stringify(settings.body)).not.toContain(
+        'dummy-test-credential',
+      );
+      const c = await connect(cookie);
+      const started = await c.send('audio:start', {
+        persist: true,
+        consent: true,
+        transcriptionConsent: true,
+        scribeConsent: true,
+        reportLanguage: 'en',
+      });
+      expect(started.data.medicalScribe).toBe(true);
+      const { recordingId, sessionId } = started.data;
+      const events: Awaited<ReturnType<typeof c.rawNext>>[] = [];
+      async function until(name: string) {
+        while (!events.some((e) => e.event === name)) {
+          const next = await c.rawNext();
+          events.push(next);
+          expect(next.event).not.toBe('medical-report:failed');
+        }
+      }
+      await until('transcription:ready');
+      c.socket.send(
+        JSON.stringify({
+          event: 'audio:chunk',
+          data: {
+            sessionId,
+            chunkIndex: 0,
+            audioBase64: pcm.subarray(0, 12000).toString('base64'),
+          },
+        }),
+      );
+      await until('audio:ack');
+      c.socket.send(
+        JSON.stringify({ event: 'audio:stop', data: { sessionId } }),
+      );
+      await until('medical-report:saved');
+      await until('recording:completed');
+      const changes = events.filter(
+        (e) =>
+          e.event === 'medical-report:section-updated' &&
+          e.data.section === 'chiefComplaint',
+      );
+      expect(changes).toHaveLength(1);
+      expect(model).toHaveBeenCalledOnce();
+      const path = '/recordings/' + recordingId;
+      const report = await request(base)
+        .get(path + '/report')
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(report.body).toMatchObject({
+        status: 'DRAFT',
+        reviewStatus: 'REQUIRED',
+        version: changes[0].data.version,
+        clinicalData: { chiefComplaint: changes[0].data.data },
+      });
+      const options = await request(base)
+        .get(path + '/report-options')
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(options.body.live.reportId).toBe(report.body.reportId);
+      expect(options.body.live).not.toHaveProperty('clinicalData');
+    },
+    15000,
+  );
   async function beginLive(cookie?: string) {
     const c = await connect(cookie ?? (await identity()));
     const started = await c.send('audio:start', {
@@ -634,8 +751,9 @@ describe('parallel transcription', () => {
           sequenceIndex: 0,
           text: body.fullText,
           language: null,
-          startTimeMs: null,
-          endTimeMs: null,
+          // Phase 2.9.2. Turn time derived from the forwarded samples.
+          startTimeMs: 0,
+          endTimeMs: 375,
         },
       ]);
       expect(

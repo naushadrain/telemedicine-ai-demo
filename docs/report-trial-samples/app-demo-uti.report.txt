@@ -1,0 +1,53 @@
+AI-GENERATED DRAFT — REQUIRES DOCTOR VERIFICATION
+
+A. Patient Information
+- Patient name: सीता शर्मा (source S1)
+- Age: 32 years (source S1)
+- Gender: Not Mentioned
+- Consultation date and time: 2026-12-22T09:30:00.000Z (recording time, not stated in conversation)
+
+B. Chief Complaints
+- The patient reports burning during urination for 3 days.
+  (patient (inferred) · source S2)
+- The patient reports frequent urination.
+  (patient (inferred) · source S3)
+
+C. History of Present Illness
+- [associated symptom] The patient denies fever.
+  (patient (inferred) · source S3)
+
+D. Past Medical History
+- [allergy] The patient reports an allergy to sulfa medications, with a skin rash following previous use.
+  (patient (inferred) · source S4)
+
+E. Clinical Findings
+- Not Mentioned
+
+F. Laboratory and Diagnostic Tests
+- A routine urine test was recommended and subsequently showed numerous pus cells and a positive nitrite result.
+  name: Urine routine test; state: COMPLETED; resultType: REPORTED_ABNORMAL; result: Numerous pus cells; nitrite positive; unit: Not Mentioned
+  (doctor (inferred) · source S5, S6)
+
+G. Clinical Assessment
+- [provisional diagnosis] The doctor suspects a urinary tract infection.
+  (doctor (inferred) · source S7)
+
+H. Medical Prescription
+- Take Nitrofurantoin 100 mg orally twice daily for 5 days.
+  medicine: Nitrofurantoin; strength: 100 mg; dosage: 100 mg; frequency: Twice daily; duration: 5 days; route: Oral; instructions: Not Mentioned
+  (doctor (inferred) · source S8)
+
+I. Medical Advice
+- [diet] Drink at least 3 liters of water daily.
+  (doctor (inferred) · source S9)
+
+J. Follow-up Plan
+- [follow up interval] Return for follow-up after 5 days.
+  (doctor (inferred) · source S10)
+- [warning sign] Return immediately if back pain or fever develops.
+  (doctor (inferred) · source S10)
+
+Medical Verification Warnings
+- CONFLICTING_STATEMENT: Fever
+
+Speaker roles are inferred from wording. No speaker separation was available.

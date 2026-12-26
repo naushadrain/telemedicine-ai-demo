@@ -1,8 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { AudioModule } from './modules/audio/audio.module.js';
-import { TranscriptionModule } from './modules/transcription/transcription.module.js';
 import { realtimeAdapterOptions } from './modules/realtime-transcription/realtime-transcription.gateway.js';
 import { AppModule, ObserveInstrument } from './app.module.js';
 
@@ -16,14 +14,13 @@ async function bootstrap() {
     const config = new DocumentBuilder()
       .setTitle('Recording and transcription API')
       .setDescription(
-        'Local development only. No authentication required. Use synthetic data.',
+        'Loopback development only. Open /audio-test/ for a signed profile cookie. Synthetic conversations only.',
       )
-      .setVersion('1')
+      .addCookieAuth('scribe_recordings')
+      .setVersion('2')
       .build();
     SwaggerModule.setup('docs', app, () =>
-      SwaggerModule.createDocument(app, config, {
-        include: [AudioModule, TranscriptionModule],
-      }),
+      SwaggerModule.createDocument(app, config),
     );
     await app.listen(process.env.PORT ?? 3000, '127.0.0.1');
   } else {

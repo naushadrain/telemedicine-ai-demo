@@ -1,8 +1,9 @@
-import { reportControls } from './scribe.js';
+import { reportControls } from './report-preview.js';
 import { fullControls } from './full-audio.js';
+import { dashboard } from './dashboard.js';
 const el = (id) => document.getElementById(id);
 const records = el('records');
-const limit = 5;
+const limit = 1;
 let page = 1;
 let generation = 0;
 
@@ -35,7 +36,7 @@ function duration(ms) {
 }
 
 function playback(row, container) {
-  const play = element('button', 'Play', 'secondary');
+  const play = element('button', 'Play Recording', 'secondary');
   const audio = element('audio');
   const error = element('p', null, 'play-error');
   audio.controls = true;
@@ -96,7 +97,9 @@ function playback(row, container) {
     error.textContent =
       'Audio could not be loaded. Request a new playback link.';
   };
-  container.append(play, audio, error);
+  const player = element('div', null, 'review-player');
+  player.append(play, audio, error);
+  container.append(player);
 }
 
 function transcriptView(row, item, controls) {
@@ -200,32 +203,60 @@ function transcriptView(row, item, controls) {
 }
 
 function entry(row) {
-  const item = element('article');
-  const info = element('div');
+  const item = element('article', null, 'record-card');
+  const info = element('div', null, 'record-info');
   const details =
     new Date(row.startedAt).toLocaleString() +
     ' · ' +
     duration(row.durationMs) +
     ' · ' +
-    row.fileSizeBytes.toLocaleString() +
-    ' bytes';
-  info.append(element('strong', row.fileName), element('p', details));
-  info.append(
-    element(
-      'p',
-      'Wasabi · ' + (row.status === 'COMPLETED' ? 'Verified' : row.status),
-    ),
-    element('p', 'Transcription · ' + (row.transcriptionStatus || 'No result')),
-    element(
-      'p',
-      'Transcript database · ' + (row.transcriptStatus || 'No record'),
-    ),
+    (row.fileSizeBytes >= 1048576
+      ? (row.fileSizeBytes / 1048576).toFixed(2) + ' MB'
+      : (row.fileSizeBytes / 1024).toFixed(1) + ' KB');
+  const title = element(
+    'strong',
+    'Consultation recording · ' + row.id.slice(0, 8),
   );
+  title.title = row.fileName;
+  info.append(title, element('p', details));
+  const statuses = element('div', null, 'record-badges');
+  const badge = element('span', 'Report · Checking…', 'record-status');
+  for (const [key, state] of [
+    ['Wasabi', row.status === 'COMPLETED' ? 'Verified' : row.status],
+    ['Transcription', row.transcriptionStatus || 'No result'],
+    ['Persistence', row.transcriptStatus || 'No record'],
+  ]) {
+    statuses.append(
+      element(
+        'span',
+        key + ' · ' + state,
+        'record-status ' +
+          (/^(verified|completed)$/i.test(state)
+            ? 'good'
+            : /failed|partial|interrupted/i.test(state)
+              ? 'bad'
+              : ''),
+      ),
+    );
+  }
+  statuses.append(badge);
+  info.append(statuses);
   if (row.transcriptError)
     info.append(element('p', row.transcriptError, 'play-error'));
-  const status = element('span', row.status, 'record-status');
-  const controls = element('div');
-  item.append(info, status, controls);
+  const controls = element('div', null, 'record-actions');
+  const menu = element('details', null, 'more-actions');
+  const more = element('div');
+  menu.append(element('summary', 'More Actions'), more);
+  more.onclick = (event) => {
+    if (event.target.tagName === 'BUTTON') menu.open = false;
+  };
+  menu.onkeydown = (event) => {
+    if (event.key === 'Escape') {
+      menu.open = false;
+      menu.firstChild.focus();
+    }
+  };
+  item.append(info, controls);
   if (row.status === 'COMPLETED') playback(row, controls);
   if (row.status === 'FAILED' && row.fileSizeBytes > 0) {
     const retry = element('button', 'Retry upload', 'secondary');
@@ -244,12 +275,16 @@ function entry(row) {
         );
       }
     };
-    controls.append(retry);
+    more.append(retry);
   }
   if (row.errorCode) info.append(element('p', row.errorCode, 'play-error'));
   transcriptView(row, item, controls);
-  if (row.transcriptAvailable) reportControls(row, item, controls);
-  if (row.status === 'COMPLETED') fullControls(row.id, item, controls);
+  const tools =
+    row.status === 'COMPLETED' ? fullControls(row.id, item, more) : {};
+  if (row.status === 'COMPLETED' || row.transcriptAvailable)
+    tools.analyze = dashboard(row.id, item, more, controls);
+  reportControls(row, item, controls, more, badge, tools);
+  controls.append(menu);
   return item;
 }
 
@@ -265,24 +300,27 @@ function clearPlayers() {
 
 async function refresh(target = page) {
   const version = ++generation;
-  el('history-note').textContent = 'Loading recordings…';
+  el('previous').disabled = el('next').disabled = true;
+  el('history-note').textContent = 'Loading recording…';
   try {
     const result = await request('?limit=' + limit + '&page=' + target);
     if (version !== generation) return;
+    const pages = Math.ceil(result.total / limit);
+    if (target > 1 && target > pages) return refresh(Math.max(1, pages));
     page = target;
     clearPlayers();
     records.replaceChildren(...result.items.map(entry));
     el('history-note').textContent = result.total
       ? ''
       : 'No saved recordings yet.';
-    el('page').textContent =
-      page + ' / ' + Math.max(1, Math.ceil(result.total / limit));
+    el('page').textContent = pages ? 'Page ' + page + ' of ' + pages : '';
     el('previous').disabled = page <= 1;
-    el('next').disabled = page * limit >= result.total;
+    el('next').disabled = page >= pages;
   } catch {
     if (version !== generation) return;
     clearPlayers();
     records.replaceChildren();
+    el('page').textContent = '';
     el('history-note').textContent =
       'History unavailable. Check the database migration and reload this page.';
   }

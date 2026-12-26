@@ -1,4 +1,14 @@
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
+import {
+  AiBudgetService,
+  BudgetError,
+  type Reservation,
+} from '../openai/ai-budget.service.js';
 import { WebSocket } from 'ws';
 import { MedicalScribeService } from '../medical-scribe/medical-scribe.service.js';
 import { OpenAIRealtimeConfig } from './openai-realtime.config.js';
@@ -14,6 +24,14 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
   get activeCount() {
     return this.active.size;
   }
+  get scribeReady() {
+    return !!(
+      this.config.enabled &&
+      this.config.key &&
+      this.persistence &&
+      this.scribe?.config.enabled
+    );
+  }
   failures = 0;
   constructor(
     @Inject(OpenAIRealtimeConfig) readonly config: OpenAIRealtimeConfig,
@@ -21,6 +39,9 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     private readonly persistence?: TranscriptPersistence,
     @Inject(MedicalScribeService)
     private readonly scribe?: MedicalScribeService,
+    @Optional()
+    @Inject(AiBudgetService)
+    private readonly budget?: AiBudgetService,
   ) {}
 
   openSocket() {
@@ -43,6 +64,39 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
   ) {
     const { model, enabled, maxActive } = this.config;
     let writer: TranscriptWriter | undefined;
+    // Phase 2.9.6. Spend is reserved in blocks of streamed minutes.
+    let hold: Reservation | undefined;
+    let reservedMs = 0,
+      extending = false,
+      denied = false;
+    const blockMs = this.budget ? this.config.budgetBlockMinutes * 60000 : 0;
+    const meter = (bytes: number) => {
+      if (!hold) return true;
+      if (
+        !extending &&
+        !denied &&
+        bytes / 48 >= reservedMs - Math.min(10000, blockMs / 4)
+      ) {
+        extending = true;
+        void this.budget!.extend(
+          hold,
+          this.budget!.audio(model, blockMs / 1000),
+        )
+          .then((ok) => {
+            if (ok) reservedMs += blockMs;
+            else denied = true;
+          })
+          .catch(() => {
+            denied = true;
+          })
+          .finally(() => {
+            extending = false;
+          });
+      }
+      if (bytes / 48 <= reservedMs) return true;
+      session.limit('BUDGET_LIMIT');
+      return false;
+    };
     const send: Notify = (event, detail) => {
       if (client.readyState !== WebSocket.OPEN) return;
       if (client.bufferedAmount > 1024 * 1024) {
@@ -67,6 +121,21 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
     };
     const notify: Notify = (status, detail) => {
       if (status === 'failed' || status === 'interrupted') this.failures++;
+      if (
+        hold &&
+        (status === 'completed' ||
+          status === 'failed' ||
+          status === 'interrupted')
+      ) {
+        const bytes = Number(detail.bytesForwarded) || 0;
+        const audioMs = Math.round(bytes / 48);
+        void this.budget!.commit(hold, {
+          audioMs,
+          costUsd: this.budget!.audio(model, audioMs / 1000),
+          outcome: status === 'completed' ? 'SUCCEEDED' : 'FAILED',
+        });
+        hold = undefined;
+      }
       send('transcription:' + status, detail);
       if (
         status === 'completed' ||
@@ -81,7 +150,9 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
             status === 'completed'
               ? undefined
               : status === 'interrupted'
-                ? 'INTERRUPTED'
+                ? detail.code === 'BUDGET_LIMIT'
+                  ? 'BUDGET_LIMIT'
+                  : 'INTERRUPTED'
                 : 'PROVIDER_FAILED',
         });
       }
@@ -95,6 +166,7 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
         client.off('close', disconnect);
       },
       (segment) => writer?.segment(segment),
+      meter,
     );
     const busy = this.active.size >= maxActive;
     if (!busy) this.active.add(session);
@@ -135,7 +207,26 @@ export class OpenAIRealtimeService implements OnModuleDestroy {
         !['auto', 'mixed', 'ne-en', 'en', 'ne', 'hi'].includes(language)
       )
         return session.fail('INVALID_LANGUAGE');
-      session.connect(() => this.openSocket(), language);
+      if (!this.budget)
+        return session.connect(() => this.openSocket(), language);
+      void this.budget
+        .reserve(
+          'REALTIME_TRANSCRIPTION',
+          model,
+          this.budget.audio(model, blockMs / 1000),
+          recordingId,
+        )
+        .then((r) => {
+          if (!session.active) return this.budget!.release(r);
+          hold = r;
+          reservedMs = blockMs;
+          session.connect(() => this.openSocket(), language);
+        })
+        .catch((e: unknown) =>
+          session.fail(
+            e instanceof BudgetError ? e.code : 'BUDGET_UNAVAILABLE',
+          ),
+        );
     });
     return session;
   }

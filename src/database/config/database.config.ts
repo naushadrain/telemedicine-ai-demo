@@ -1,5 +1,9 @@
+import { TranscriptAnalysis } from '../entities/transcript-analysis.entity.js';
 import { Logger } from '@nestjs/common';
 import { TranscriptionVersion } from '../entities/transcription-version.entity.js';
+import { TranscriptionCorrection } from '../entities/transcription-correction.entity.js';
+import { AiUsage } from '../entities/ai-usage.entity.js';
+import { MedicalReportTrial } from '../entities/medical-report-trial.entity.js';
 import {
   MedicalReport,
   MedicalReportVersion,
@@ -97,6 +101,10 @@ export function databaseOptions(config = new ConfigService()) {
       RecordingTranscript,
       TranscriptSegment,
       TranscriptionVersion,
+      TranscriptionCorrection,
+      TranscriptAnalysis,
+      AiUsage,
+      MedicalReportTrial,
       MedicalReport,
       MedicalReportVersion,
     ],

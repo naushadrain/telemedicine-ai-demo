@@ -72,6 +72,7 @@ interface Job {
   metrics: Metrics;
   controller: AbortController;
   draft?: Draft;
+  sourceHash?: string;
   timer?: NodeJS.Timeout;
   deadline?: NodeJS.Timeout;
   work?: Promise<void>;
@@ -154,8 +155,11 @@ export class MedicalScribeService
             return undefined;
           });
       }
-      if (event === 'segment-saved')
-        count = Math.max(count, Number(data.segmentCount));
+      if (event === 'segment-saved') {
+        const n = Number(data.segmentCount);
+        if (!Number.isSafeInteger(n) || n <= count) return;
+        count = n;
+      }
       if (event === 'saved' || event === 'save-failed') {
         done = true;
         if (!pending) send('failed', { code: 'TRANSCRIPT_UNAVAILABLE' });
@@ -184,6 +188,8 @@ export class MedicalScribeService
       recordingId: job.ids[0],
       status: 'GENERATING',
       reviewStatus: 'REQUIRED',
+      reviewRequired: true,
+      reportLanguage: 'en',
     };
   }
   private async start(
@@ -218,6 +224,13 @@ export class MedicalScribeService
     const prior = regenerate ? await this.store.get(owner, id) : undefined;
     const primary = prior?.recordingId ?? id;
     const patient = await this.store.patient(owner, primary);
+    if (
+      process.env.NODE_ENV === 'production' &&
+      (!patient.consultationId ||
+        !patient.patientId ||
+        patient.doctorId !== owner)
+    )
+      throw new NotFoundException();
     const ids = [
       ...new Set<string>([
         primary,
@@ -234,14 +247,25 @@ export class MedicalScribeService
       )
         throw new NotFoundException();
       const detail = await this.transcripts.detail(owner, other, true);
-      if (detail.status === 'TRANSCRIBING' || !detail.fullText)
+      if (
+        detail.recordingStatus !== 'COMPLETED' ||
+        detail.status !== 'COMPLETED' ||
+        !detail.fullText?.trim()
+      )
         throw new ConflictException('Additional transcript unavailable.');
     }
     const source = await this.transcripts.detail(owner, primary, true);
-    if (!live && source.status === 'TRANSCRIBING')
-      throw new ConflictException('Transcript pending.');
-    if (!live && !source.fullText?.trim())
+    if (!live && source.status === 'EMPTY')
       throw new BadRequestException('Empty transcript.');
+    if (
+      !live &&
+      (source.recordingStatus !== 'COMPLETED' ||
+        source.status !== 'COMPLETED' ||
+        !source.fullText?.trim())
+    )
+      throw new ConflictException(
+        'A completed recording and finalized transcript are required.',
+      );
     const scope = patient.consultationId ?? primary;
     if (this.active.has(scope) || this.activeCount >= 8)
       throw new ConflictException('Report busy.');
@@ -258,7 +282,7 @@ export class MedicalScribeService
       owner,
       ids,
       patient,
-      language: language as Language,
+      language: 'en',
       row,
       send,
       started: now,
@@ -282,6 +306,9 @@ export class MedicalScribeService
         version: row.version,
         status: row.status,
         reviewRequired: true,
+        reviewStatus: 'REQUIRED',
+        reportLanguage: 'en',
+        schemaVersion: 2,
         metrics: { ...job.metrics },
         ...detail,
       });
@@ -302,10 +329,13 @@ export class MedicalScribeService
       job.metrics.queueSize < this.config.min
     )
       return;
-    job.timer = setTimeout(() => {
-      job.timer = undefined;
-      this.run(job, false);
-    }, this.config.interval);
+    job.timer = setTimeout(
+      () => {
+        job.timer = undefined;
+        this.run(job, false);
+      },
+      job.draft ? this.config.interval : Math.min(1000, this.config.interval),
+    );
   }
   private finish(job: Job) {
     if (job.ending) return;
@@ -359,74 +389,104 @@ export class MedicalScribeService
     signal.throwIfAborted();
     const start = Date.now();
     const sources: Source[] = [];
-    let partial = false;
     for (const id of job.ids) {
       const t = await this.transcripts.detail(job.owner, id, true);
-      if (t.consultationId !== job.patient.consultationId)
+      if (
+        t.consultationId !== job.patient.consultationId ||
+        (id === job.ids[0] && t.transcriptId !== row.transcriptId)
+      )
         throw new ScribeFailure('SOURCE_CHANGED');
-      if (final && t.status === 'TRANSCRIBING')
+      if (final && (t.status !== 'COMPLETED' || t.recordingStatus === 'FAILED'))
         throw new ScribeFailure('TRANSCRIPT_UNCONFIRMED');
-      if (t.status !== 'COMPLETED') partial = true;
       const ordered =
         t.status === 'TRANSCRIBING'
-          ? assemble(t.segments, { status: 'interrupted' }).ordered
+          ? (assemble(t.segments, { status: 'interrupted' })
+              .ordered as typeof t.segments)
           : t.segments.filter((s) => s.sequenceIndex !== null);
       for (const s of ordered)
-        sources.push({ id: s.id, text: s.text, transcriptId: t.transcriptId });
+        sources.push({
+          id: s.id,
+          text: s.text,
+          transcriptId: t.transcriptId,
+          startMs: s.startTimeMs ?? null,
+          endMs: s.endTimeMs ?? null,
+          speaker: s.speaker ?? 'UNKNOWN',
+          speakerSource: s.speakerSource ?? 'UNAVAILABLE',
+        });
     }
-    const offset = final ? 0 : metrics.processedSegments;
+    if (final && !sources.some((s) => s.text.trim()))
+      throw new ScribeFailure('EMPTY_TRANSCRIPT');
+    const prior = job.draft;
+    // Only reuse committed batches whose entire ordered prefix still matches.
+    const prefix = sources.slice(0, metrics.processedSegments);
+    const digest = (rows: Source[]) =>
+      createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    const retry =
+      final &&
+      sources.length > metrics.processedSegments &&
+      prior?.warnings.some((w) => w.reason === 'UNSUPPORTED_EVIDENCE');
+    const reuse = prior && digest(prefix) === job.sourceHash && !retry;
+    const offset = reuse ? metrics.processedSegments : 0;
     const end = final
       ? sources.length
       : Math.min(offset + this.config.batch, sources.length);
-    const batch = sources.slice(offset, end);
-    if (!batch.some((s) => s.text.trim())) {
-      if (final) throw new ScribeFailure('EMPTY_TRANSCRIPT');
-      metrics.processedSegments = end;
-      metrics.queueSize = Math.max(0, job.count - end);
-      return;
-    }
-    const context = sources.slice(Math.max(0, offset - 4), offset);
-    const prior = job.draft;
-    const previous = prior
-      ? Object.fromEntries(
-          sections.map((k) => [
-            k,
-            prior[k].map(({ details, sourceSegmentIds, status, polarity }) => ({
-              details,
-              sourceSegmentIds,
-              status,
-              polarity,
-            })),
-          ]),
-        )
-      : null;
-    this.emit(job, 'analyzing', { final });
-    const raw = await this.model.analyze(
-      {
-        mode: final ? 'FINAL' : 'BATCH',
-        language: job.language,
-        recordingId: job.ids[0],
-        transcriptId: row.transcriptId,
-        consultationId: job.patient.consultationId,
-        segments: batch,
-        context,
-        previous,
-      },
-      metrics,
-      signal,
-    );
-    signal.throwIfAborted();
+    if (!final && offset === end) return;
     const used = sources.slice(0, end);
-    const draft = extract(
-      raw,
-      used,
-      job.patient,
-      job.language,
-      partial && final,
-      final ? undefined : prior,
-    );
+    const compact = (s: Source) => ({
+      id: s.id,
+      text: s.text,
+      ...(s.speaker && s.speaker !== 'UNKNOWN' ? { speaker: s.speaker } : {}),
+    });
+    let draft = prior;
+    for (let i = offset; i < end; i += this.config.batch) {
+      const stop = Math.min(i + this.config.batch, end);
+      const batch = sources.slice(i, stop);
+      const context = sources.slice(Math.max(0, i - 2), i).map(compact);
+      const base = i === 0 ? undefined : draft;
+      const previous = base
+        ? Object.fromEntries(
+            sections
+              .filter((k) => base[k].length)
+              .map((k) => [
+                k,
+                base[k].slice(-2).map((f) => ({
+                  id: f.sourceSegmentIds.at(-1),
+                  details: Object.fromEntries(
+                    Object.entries(f.details).filter(([, v]) => v),
+                  ),
+                  polarity: f.polarity,
+                })),
+              ]),
+          )
+        : null;
+      this.emit(job, 'analyzing', { final });
+      const raw = await this.model.analyze(
+        {
+          mode: final ? 'FINAL' : 'BATCH',
+          language: 'en',
+          segments: batch.map(compact),
+          context,
+          previous,
+        },
+        metrics,
+        signal,
+      );
+      signal.throwIfAborted();
+      draft = extract(
+        raw,
+        sources.slice(0, stop),
+        job.patient,
+        'en',
+        false,
+        base,
+        'exclude',
+      );
+    }
+    if (!draft) throw new ScribeFailure('EMPTY_TRANSCRIPT');
+    metrics.reusedSegments = offset;
+    metrics.skippedFinalRequest = final && offset === end;
     // A final extraction can legitimately supersede a fact. Never silently hide dropped evidence.
-    if (final && prior) {
+    if (final && prior && !reuse) {
       for (const section of sections) {
         const coverage = new Set(
           draft[section].flatMap((f) => [
@@ -448,15 +508,16 @@ export class MedicalScribeService
     metrics.processedSegments = end;
     metrics.queueSize = Math.max(0, job.count - end);
     metrics.batchMs = Date.now() - start;
-    if (sections.some((k) => draft[k].length))
+    if (
+      Object.keys(draft.patientEvidence).length ||
+      sections.some((k) => draft[k].length)
+    )
       metrics.firstUpdateMs ??= Date.now() - job.started;
     if (final) metrics.finalizationMs = Date.now() - job.ending!;
     const snapshot: Snapshot = {
       clinicalData: draft,
       sourceSegmentIds: used.map((s) => s.id),
-      sourceTranscriptHash: createHash('sha256')
-        .update(JSON.stringify(used))
-        .digest('hex'),
+      sourceTranscriptHash: digest(used),
       recordingIds: job.ids,
       generationType: final
         ? job.regenerate
@@ -465,16 +526,24 @@ export class MedicalScribeService
         : 'BATCH',
       provider: 'openai',
       model: this.config.model,
-      schemaVersion: 1,
+      schemaVersion: 2,
       metrics: { ...metrics },
     };
+    // A partial draft is a review artifact, even if every proposed finding was excluded.
+    const incomplete = draft.warnings.some(
+      (w) =>
+        w.reason.startsWith('UNSUPPORTED_') ||
+        w.reason === 'TRANSLATION_REQUIRES_REVIEW' ||
+        w.reason === 'RECHECK_PREVIOUS_VERSION',
+    );
     await this.store.publish(
       row,
-      final ? (partial ? 'PARTIAL' : 'DRAFT') : 'GENERATING',
+      final ? (incomplete ? 'PARTIAL' : 'DRAFT') : 'GENERATING',
       snapshot,
       signal,
     );
     job.draft = draft;
+    job.sourceHash = snapshot.sourceTranscriptHash;
     for (const section of ['patientInformation', ...sections] as const) {
       if (
         prior &&
@@ -489,10 +558,19 @@ export class MedicalScribeService
         language: job.language,
         sourceSegmentIds:
           section === 'patientInformation'
-            ? []
+            ? [...new Set(Object.values(draft.patientEvidence).flat())]
             : draft[section].flatMap((f) => f.sourceSegmentIds),
       });
     }
-    this.emit(job, 'review-required', { warnings: draft.warnings });
+    if (
+      !prior ||
+      JSON.stringify(prior.warnings) !== JSON.stringify(draft.warnings) ||
+      JSON.stringify(prior.detectedLanguages) !==
+        JSON.stringify(draft.detectedLanguages)
+    )
+      this.emit(job, 'review-required', {
+        warnings: draft.warnings,
+        detectedLanguages: draft.detectedLanguages,
+      });
   }
 }

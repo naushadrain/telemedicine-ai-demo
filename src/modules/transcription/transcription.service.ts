@@ -165,7 +165,7 @@ export class TranscriptionService {
           'Recording size differs from upload.',
         );
       const {
-        metadata: { audioFormat },
+        metadata: { audioFormat, durationSeconds },
         codec,
       } = await inspectAudio({ path, size });
       if (audioFormat !== audio.audioFormat)
@@ -176,6 +176,7 @@ export class TranscriptionService {
       const result = await this.openai.transcribe(
         prepared.path,
         prepared.format,
+        durationSeconds,
       );
       const saved = await this.transcripts.update(processing, {
         ...result,

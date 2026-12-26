@@ -1,19 +1,37 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  AiBudgetService,
+  BudgetError,
+  failureCost,
+  type Reservation,
+} from '../openai/ai-budget.service.js';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import OpenAI, { toFile } from 'openai';
 import { setTimeout as delay } from 'node:timers/promises';
 import { OpenAiConfig } from '../openai/openai.config.js';
 import { PassError, wavParts } from './audio-validation.service.js';
-import { FullAudioConfig, type Profile } from './full-audio.config.js';
+import {
+  FullAudioConfig,
+  contextPrompt,
+  type Profile,
+} from './full-audio.config.js';
+import {
+  lowProbabilitySpans,
+  type ProviderSpan,
+} from '../transcription-quality/consolidate.js';
 
 export function hints(profile: Profile, context = '') {
   const { model, language, terms } = profile;
   const prior = context ? Array.from(context).slice(-160).join('') : undefined;
-  if (model === 'gpt-transcribe')
+  if (model === 'gpt-transcribe') {
+    const prompt = [profile.context && contextPrompt, prior]
+      .filter(Boolean)
+      .join('\n');
     return {
       ...(language !== 'auto' && { languages: language.split('-') }),
       ...(terms.length && { keywords: terms }),
-      ...(prior && { prompt: prior }),
+      ...(prompt && { prompt }),
     };
+  }
   const prompt = [prior, terms.join(', ')].filter(Boolean).join('\n');
   return {
     ...(language !== 'auto' && { language }),
@@ -39,6 +57,9 @@ export class FullAudioTranscriptionService {
   constructor(
     @Inject(OpenAiConfig) private readonly openai: OpenAiConfig,
     @Inject(FullAudioConfig) private readonly config: FullAudioConfig,
+    @Optional()
+    @Inject(AiBudgetService)
+    private readonly budget?: AiBudgetService,
   ) {}
   async request(
     data: Buffer,
@@ -59,6 +80,7 @@ export class FullAudioTranscriptionService {
         file,
         model: profile.model,
         response_format: 'json',
+        ...(this.config.logprobs && { include: ['logprobs' as const] }),
         ...hints(profile, context),
       },
       { signal },
@@ -69,9 +91,11 @@ export class FullAudioTranscriptionService {
     pcmBytes: number,
     profile: Profile,
     signal: AbortSignal,
+    recordingId: string | null = null,
   ) {
     const texts: string[] = [];
     const detected = new Set<string>();
+    let lowProbability: ProviderSpan[] | null = null;
     let attempts = 0,
       inputTokens: number | null = null,
       outputTokens: number | null = null;
@@ -81,13 +105,34 @@ export class FullAudioTranscriptionService {
         signal.throwIfAborted();
         const deadline = AbortSignal.timeout(this.config.timeout);
         attempts++;
+        const seconds = (bytes.length - 44) / 48000;
+        let hold: Reservation | undefined;
         try {
+          hold = await this.budget?.reserve(
+            'FILE_TRANSCRIPTION',
+            profile.model,
+            this.budget.audio(profile.model, seconds),
+            recordingId,
+          );
           const result = await this.request(
             bytes,
             profile,
             texts.at(-1) ?? '',
             AbortSignal.any([signal, deadline]),
           );
+          if (hold)
+            await this.budget!.commit(hold, {
+              audioMs: Math.round(seconds * 1000),
+              costUsd: hold.amount,
+              inputTokens:
+                result?.usage?.type === 'tokens'
+                  ? result.usage.input_tokens
+                  : null,
+              outputTokens:
+                result?.usage?.type === 'tokens'
+                  ? result.usage.output_tokens
+                  : null,
+            });
           signal.throwIfAborted();
           if (deadline.aborted) throw new PassError('TIMEOUT');
           if (
@@ -117,6 +162,14 @@ export class FullAudioTranscriptionService {
             result.usage.output_tokens >= 2000
           )
             throw new PassError('OUTPUT_LIMIT');
+          const spans = this.config.logprobs
+            ? lowProbabilitySpans(
+                result.logprobs,
+                this.config.logprobThreshold,
+                texts.length,
+              )
+            : null;
+          if (spans) lowProbability = [...(lowProbability ?? []), ...spans];
           texts.push(result.text);
           for (const l of result.languages ?? []) detected.add(l.code);
           if (result.usage?.type === 'tokens') {
@@ -125,6 +178,16 @@ export class FullAudioTranscriptionService {
           }
           break;
         } catch (e) {
+          if (e instanceof BudgetError) throw new PassError(e.code);
+          if (hold)
+            await this.budget!.commit(hold, {
+              audioMs: Math.round(seconds * 1000),
+              outcome: 'FAILED',
+              costUsd:
+                e instanceof PassError && e.message === 'AUTHENTICATION'
+                  ? 0
+                  : failureCost(e),
+            });
           signal.throwIfAborted();
           if (e instanceof PassError) throw e;
           const code = providerError(e, deadline.aborted);
@@ -145,6 +208,9 @@ export class FullAudioTranscriptionService {
       detectedLanguages: [...detected],
       inputTokens,
       outputTokens,
+      ...(this.config.logprobs && {
+        lowProbability: lowProbability?.slice(0, 500) ?? null,
+      }),
     };
   }
 }

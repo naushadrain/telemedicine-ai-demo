@@ -104,16 +104,55 @@ export async function measure(path: string, row: Recording) {
 }
 export type Quality = Awaited<ReturnType<typeof measure>>;
 
+// Phase 2.9.2. Search up to 1.5 s either side of a balanced split for the
+// quietest 20 ms frame so a boundary is less likely to cut through a word.
+// Samples are never altered; only the cut position moves.
+const SPLIT_WINDOW = 72000;
+const FRAME = 960;
+async function quietestCut(
+  file: Awaited<ReturnType<typeof open>>,
+  target: number,
+  low: number,
+  high: number,
+) {
+  const from = Math.max(low, target - SPLIT_WINDOW);
+  const to = Math.min(high, target + SPLIT_WINDOW);
+  if (to - from < FRAME) return target;
+  const span = Buffer.alloc(to - from);
+  const { bytesRead } = await file.read(span, 0, span.length, 44 + from);
+  let best = target,
+    bestEnergy = Infinity;
+  for (let at = 0; at + FRAME <= bytesRead; at += FRAME) {
+    let energy = 0;
+    for (let i = at; i < at + FRAME; i += 2) energy += span.readInt16LE(i) ** 2;
+    const cut = from + at + FRAME / 2;
+    if (
+      energy < bestEnergy ||
+      (energy === bestEnergy &&
+        Math.abs(cut - target) < Math.abs(best - target))
+    ) {
+      best = cut;
+      bestEnergy = energy;
+    }
+  }
+  return best - (best % 2);
+}
 // Preserve every sample exactly once. Balance long parts to avoid a tiny final request.
 export async function* wavParts(path: string, bytes: number, legacy = false) {
   // Keep legacy models well below their smaller text output budget.
   const limit = legacy ? 60 * 48000 : MAX_TRANSCRIPTION_BYTES - 44;
-  const count = Math.ceil(bytes / limit);
+  const count = bytes <= limit ? 1 : Math.ceil(bytes / (limit - SPLIT_WINDOW));
   const file = await open(path, 'r');
   try {
     let offset = 0;
     for (let i = 0; i < count; i++) {
-      const length = Math.ceil((bytes - offset) / (count - i) / 2) * 2;
+      let length = Math.ceil((bytes - offset) / (count - i) / 2) * 2;
+      if (i < count - 1) {
+        // Every later part must still fit, and this part must stay in limit.
+        const low = Math.max(offset + 2, bytes - (count - i - 1) * limit);
+        const high = Math.min(offset + limit, bytes - 2);
+        length = (await quietestCut(file, offset + length, low, high)) - offset;
+      }
       const data = Buffer.alloc(length + 44);
       wavHeader(length).copy(data);
       let read = 0;

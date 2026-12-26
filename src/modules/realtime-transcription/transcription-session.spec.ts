@@ -164,6 +164,10 @@ it('orders late and duplicate finals by their committed chain with incremental t
     expect.objectContaining({
       transcript: 'Dose 5 mg. परीक्षण ५ मिलीग्राम',
       segmentIds: ['a', 'b'],
+      segmentTimings: [
+        { startMs: 0, endMs: 1000 },
+        { startMs: 1000, endMs: 1250 },
+      ],
       firstTextMs: 90,
       finalizationMs: 30,
       usage: { total_tokens: 13 },
@@ -288,4 +292,87 @@ it.each([
   expect(f.socket.terminate).toHaveBeenCalledOnce();
   expect(f.release).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+describe('Phase 2.9.2 turn boundaries and timing', () => {
+  const quietFrame = Buffer.alloc(12000);
+  const commits = (f: ReturnType<typeof fixture>) =>
+    f.commands().filter((e) => e.type === 'input_audio_buffer.commit').length;
+
+  it('waits past 15 seconds for a quiet chunk instead of cutting speech', () => {
+    const f = fixture();
+    f.ready();
+    for (let i = 0; i < 64; i++) f.session.append(frame);
+    expect(commits(f)).toBe(0);
+    f.session.append(quietFrame);
+    expect(commits(f)).toBe(0);
+    f.session.append(frame);
+    expect(commits(f)).toBe(1);
+  });
+
+  it('forces a turn at 25 seconds of continuous speech', () => {
+    const f = fixture();
+    f.ready();
+    for (let i = 0; i < 100; i++) f.session.append(frame);
+    expect(commits(f)).toBe(0);
+    f.session.append(frame);
+    expect(commits(f)).toBe(1);
+  });
+
+  it('attaches sample-derived turn times to segments and persistence', () => {
+    const socket = Object.assign(new EventEmitter(), {
+      send: vi.fn((_: string, cb: (error?: Error) => void) => cb()),
+      terminate: vi.fn(),
+      close: vi.fn(),
+    });
+    const notify = vi.fn();
+    const persist = vi.fn();
+    const session = new TranscriptionSession(
+      new OpenAIRealtimeConfig(),
+      notify,
+      vi.fn(),
+      persist,
+    );
+    session.connect(() => socket as unknown as WebSocket, 'ne-en');
+    const send = (type: string, data: object = {}) =>
+      socket.emit('message', JSON.stringify({ type, ...data }));
+    socket.emit('open');
+    send('session.updated', {
+      session: JSON.parse(socket.send.mock.calls[0][0]).session,
+    });
+    for (let i = 0; i < 8; i++) session.append(frame);
+    session.stop();
+    send('input_audio_buffer.committed', {
+      item_id: 'x',
+      previous_item_id: null,
+    });
+    send(prefix + 'completed', { item_id: 'x', transcript: 'दुई हप्ता' });
+    expect(notify).toHaveBeenCalledWith(
+      'segment',
+      expect.objectContaining({ startTimeMs: 0, endTimeMs: 2000 }),
+    );
+    expect(persist).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startTimeMs: 0, endTimeMs: 2000 }),
+    );
+    expect(notify).toHaveBeenLastCalledWith(
+      'completed',
+      expect.objectContaining({
+        segmentTimings: [{ startMs: 0, endMs: 2000 }],
+      }),
+    );
+  });
+
+  it('sends medical keywords and setting context only when enabled', () => {
+    vi.stubEnv('OPENAI_REALTIME_KEYWORDS_ENABLED', 'true');
+    vi.stubEnv('OPENAI_REALTIME_CONTEXT_PROMPT_ENABLED', 'true');
+    const f = fixture('ne-en');
+    f.socket.emit('open');
+    const transcription = f.commands()[0].session.audio.input.transcription;
+    expect(transcription.keywords).toContain('Paracetamol');
+    expect(transcription.prompt).toMatch(/Do not translate/);
+    vi.stubEnv('OPENAI_REALTIME_KEYWORDS_ENABLED', 'maybe');
+    expect(() => new OpenAIRealtimeConfig()).toThrow(
+      'OPENAI_REALTIME_KEYWORDS_ENABLED',
+    );
+  });
 });

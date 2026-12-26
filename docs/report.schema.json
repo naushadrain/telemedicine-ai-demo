@@ -1,0 +1,1039 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "patientInformation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "MENTIONED",
+                "NOT_MENTIONED",
+                "UNCLEAR_INFORMATION",
+                "CONFLICTING_INFORMATION"
+              ]
+            },
+            "sourceRefs": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "sourceRefs",
+            "evidence"
+          ]
+        },
+        "age": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "MENTIONED",
+                "NOT_MENTIONED",
+                "UNCLEAR_INFORMATION",
+                "CONFLICTING_INFORMATION"
+              ]
+            },
+            "sourceRefs": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "sourceRefs",
+            "evidence"
+          ]
+        },
+        "gender": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "MENTIONED",
+                "NOT_MENTIONED",
+                "UNCLEAR_INFORMATION",
+                "CONFLICTING_INFORMATION"
+              ]
+            },
+            "sourceRefs": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "sourceRefs",
+            "evidence"
+          ]
+        },
+        "consultationDateTime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "MENTIONED",
+                "NOT_MENTIONED",
+                "UNCLEAR_INFORMATION",
+                "CONFLICTING_INFORMATION"
+              ]
+            },
+            "sourceRefs": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "sourceRefs",
+            "evidence"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "age",
+        "gender",
+        "consultationDateTime"
+      ]
+    },
+    "chiefComplaints": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "symptom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "symptom",
+          "duration",
+          "severity"
+        ]
+      }
+    },
+    "historyOfPresentIllness": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "PROGRESSION",
+              "ASSOCIATED_SYMPTOM",
+              "FOOD_HISTORY",
+              "LIFESTYLE_HISTORY",
+              "OTHER"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "aspect"
+        ]
+      }
+    },
+    "pastMedicalHistory": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "PREVIOUS_ILLNESS",
+              "CHRONIC_DISEASE",
+              "SURGICAL_HISTORY",
+              "EXISTING_MEDICATION",
+              "FAMILY_HISTORY",
+              "SOCIAL_HISTORY",
+              "ALLERGY",
+              "OTHER"
+            ]
+          },
+          "negated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "category",
+          "negated"
+        ]
+      }
+    },
+    "clinicalFindings": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "OBSERVATION",
+              "VITAL_SIGN",
+              "EXAMINATION",
+              "REVIEW_OF_SYSTEMS"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "category",
+          "name",
+          "value",
+          "unit"
+        ]
+      }
+    },
+    "investigations": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "RECOMMENDED",
+              "PENDING",
+              "COMPLETED"
+            ]
+          },
+          "resultType": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "NUMERIC_VALUE",
+              "REPORTED_NORMAL",
+              "REPORTED_ABNORMAL",
+              "DESCRIPTIVE"
+            ]
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "name",
+          "state",
+          "resultType",
+          "result",
+          "unit"
+        ]
+      }
+    },
+    "clinicalAssessment": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "DIAGNOSIS",
+              "PROVISIONAL_DIAGNOSIS",
+              "OBSERVATION"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "category"
+        ]
+      }
+    },
+    "prescription": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "medicine": {
+            "type": "string"
+          },
+          "strength": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dosage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "frequency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "medicine",
+          "strength",
+          "dosage",
+          "frequency",
+          "duration",
+          "route",
+          "instructions"
+        ]
+      }
+    },
+    "medicalAdvice": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "DIET",
+              "LIFESTYLE",
+              "EXERCISE",
+              "OTHER"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "category"
+        ]
+      }
+    },
+    "followUp": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "DOCTOR",
+              "PATIENT",
+              "UNKNOWN",
+              "UNCLEAR"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "STATED",
+              "UNCLEAR_INFORMATION",
+              "CONFLICTING_INFORMATION",
+              "REQUIRES_DOCTOR_VERIFICATION"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "FOLLOW_UP_INTERVAL",
+              "APPOINTMENT_DATE",
+              "APPOINTMENT_TIME",
+              "INVESTIGATION",
+              "WARNING_SIGN",
+              "OTHER"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "speaker",
+          "label",
+          "sourceRefs",
+          "evidence",
+          "note",
+          "category",
+          "value"
+        ]
+      }
+    },
+    "uncertainInformation": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "UNCLEAR_MEDICATION",
+              "UNCLEAR_WORDING",
+              "INCOMPLETE_INSTRUCTION",
+              "CONFLICT",
+              "SPEAKER_UNCLEAR",
+              "MISSING_DETAIL",
+              "OTHER"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "text",
+          "reason",
+          "sourceRefs",
+          "evidence"
+        ]
+      }
+    },
+    "annotations": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ne",
+              "hi",
+              "ne-en",
+              "mixed",
+              "unknown"
+            ]
+          },
+          "english": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uncertain": {
+            "type": "boolean"
+          },
+          "edits": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "original": {
+                  "type": "string"
+                },
+                "replacement": {
+                  "type": "string"
+                },
+                "uncertain": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "original",
+                "replacement",
+                "uncertain"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ref",
+          "language",
+          "english",
+          "uncertain",
+          "edits"
+        ]
+      }
+    }
+  },
+  "required": [
+    "patientInformation",
+    "chiefComplaints",
+    "historyOfPresentIllness",
+    "pastMedicalHistory",
+    "clinicalFindings",
+    "investigations",
+    "clinicalAssessment",
+    "prescription",
+    "medicalAdvice",
+    "followUp",
+    "uncertainInformation",
+    "annotations"
+  ]
+}

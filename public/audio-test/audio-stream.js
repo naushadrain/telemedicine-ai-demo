@@ -233,6 +233,8 @@ export class AudioStream {
         s.recordingId = data.recordingId;
         this.reportPending =
           this.hooks.scribeConsent && data.medicalScribe === true;
+        if (this.hooks.scribeConsent && !this.reportPending)
+          this.hooks.report('disabled', { recordingId: s.recordingId });
         this.savePending =
           this.aiPending && data.transcriptPersistence === true;
         this.hooks.progress('RECORDING', s.recordingId);

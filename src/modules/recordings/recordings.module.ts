@@ -33,6 +33,8 @@ import { TranscriptsController } from './transcripts.controller.js';
     MedicalScribeService,
   ],
   exports: [
+    ReportStore,
+    ScribeConfig,
     RecordingAccess,
     RecordingsService,
     TranscriptPersistence,

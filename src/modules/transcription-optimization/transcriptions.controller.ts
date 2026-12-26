@@ -1,4 +1,11 @@
 import {
+  ApiBody,
+  ApiOperation,
+  ApiCookieAuth,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import {
   Controller,
   UseFilters,
   Get,
@@ -17,6 +24,11 @@ import { RecordingExceptionFilter } from '../recording-exception.filter.js';
 import { RecordingAccess } from '../recordings/recording-access.js';
 import { TranscriptionJobService } from './transcription-job.service.js';
 
+@ApiTags('Transcript passes and references')
+@ApiCookieAuth()
+@ApiUnauthorizedResponse({
+  description: 'Open /audio-test/ on this local profile first.',
+})
 @Controller(['recordings', 'api/recordings'])
 @UseFilters(RecordingExceptionFilter)
 export class FullTranscriptionsController {
@@ -53,6 +65,20 @@ export class FullTranscriptionsController {
   }
   @Post(':id/transcriptions/verify')
   @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary: 'Save a human-confirmed reference and exact text annotations',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        confirmed: { type: 'boolean' },
+        annotations: { type: 'object' },
+      },
+      required: ['text', 'confirmed'],
+    },
+  })
   verify(
     @Req() req: Request,
     @Param('id', ParseUUIDPipe) id: string,

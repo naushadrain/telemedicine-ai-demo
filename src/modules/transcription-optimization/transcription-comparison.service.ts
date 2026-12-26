@@ -128,6 +128,15 @@ export async function score(
   const wer =
     (await distance(words, c ? c.split(' ') : [])).count / words.length;
   const cer = (await distance(chars, Array.from(c))).count / chars.length;
+  return {
+    wer,
+    cer,
+    accuracy: annotationRecall(candidate, labels),
+    unexpectedFragments: unexpected(candidate).length,
+  };
+}
+export function annotationRecall(candidate: string, labels: Annotation) {
+  const c = normalized(candidate);
   const accuracy: Record<
     string,
     { matched: number; total: number; rate: number } | null
@@ -164,12 +173,7 @@ export async function score(
       ? { matched, total: expected.length, rate: matched / expected.length }
       : null;
   }
-  return {
-    wer,
-    cer,
-    accuracy,
-    unexpectedFragments: unexpected(candidate).length,
-  };
+  return accuracy;
 }
 @Injectable()
 export class TranscriptionComparisonService {

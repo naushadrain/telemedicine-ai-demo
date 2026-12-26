@@ -27,6 +27,11 @@ import { TranscriptionComparisonService } from './transcription-comparison.servi
     TranscriptionJobService,
     TranscriptionComparisonService,
   ],
-  exports: [TranscriptionJobService],
+  exports: [
+    FullAudioConfig,
+    TranscriptionJobService,
+    TranscriptionStore,
+    TranscriptionComparisonService,
+  ],
 })
 export class TranscriptionOptimizationModule {}

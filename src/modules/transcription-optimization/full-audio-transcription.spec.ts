@@ -2,7 +2,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import OpenAI from 'openai';
-import { FullAudioConfig } from './full-audio.config.js';
+import { FullAudioConfig, fingerprint } from './full-audio.config.js';
 import {
   FullAudioTranscriptionService,
   hints,
@@ -188,4 +188,66 @@ it('allows only server configured vocabulary', () => {
   ).toEqual(['CBC', 'ECG']);
   vi.stubEnv('TRANSCRIPTION_MEDICAL_VOCABULARY', '<invalid>');
   expect(() => new FullAudioConfig()).toThrow();
+});
+
+describe('Phase 2.9.2 request options', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it('cuts long legacy audio at the quietest frame near the balanced split', async () => {
+    const bytes = 100 * 48000;
+    const pcm = Buffer.alloc(bytes, 40);
+    // A 100 ms pause one second before the balanced middle.
+    pcm.fill(0, 49 * 48000, 49 * 48000 + 4800);
+    await writeFile(path, Buffer.concat([wavHeader(bytes), pcm]));
+    const service = new FullAudioTranscriptionService(
+      new OpenAiConfig(),
+      config,
+    );
+    const request = vi
+      .spyOn(service, 'request')
+      .mockResolvedValue({ text: 'x' } as never);
+    await service.transcribe(
+      path,
+      bytes,
+      config.profile({ model: 'gpt-4o-transcribe', language: 'ne' }),
+      new AbortController().signal,
+    );
+    const sizes = request.mock.calls.map(([b]) => b.length - 44);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(bytes);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(60 * 48000);
+    expect(sizes[0]).toBeGreaterThanOrEqual(49 * 48000);
+    expect(sizes[0]).toBeLessThanOrEqual(49 * 48000 + 4800);
+  });
+
+  it('adds context and logprobs only when configured, and keeps old fingerprints', async () => {
+    const before = fingerprint(config.profile({ language: 'ne' }));
+    vi.stubEnv('TRANSCRIPTION_CONTEXT_PROMPT_ENABLED', 'true');
+    vi.stubEnv('TRANSCRIPTION_LOGPROBS_ENABLED', 'true');
+    const cfg = new FullAudioConfig();
+    const profile = cfg.profile({ language: 'ne' });
+    expect(fingerprint({ ...profile, context: undefined })).toBe(before);
+    expect(fingerprint(profile)).not.toBe(before);
+    expect(hints(profile, 'पहिलो').prompt).toMatch(/^Doctor[\s\S]*\nपहिलो$/u);
+    const service = new FullAudioTranscriptionService(new OpenAiConfig(), cfg);
+    vi.spyOn(service, 'request').mockResolvedValue({
+      text: 'Paracetamol 500 mg',
+      logprobs: [
+        { token: 'Paracetamol', logprob: -0.01 },
+        { token: ' 500', logprob: -2.5 },
+        { token: ' mg', logprob: -0.02 },
+      ],
+    } as never);
+    const result = await service.transcribe(
+      path,
+      4800,
+      profile,
+      new AbortController().signal,
+    );
+    expect(result.lowProbability).toEqual([
+      { segment: 0, text: '500', logprob: -2.5, offset: 12 },
+    ]);
+    vi.stubEnv('TRANSCRIPTION_LOGPROB_THRESHOLD', '0.5');
+    expect(() => new FullAudioConfig()).toThrow(
+      'TRANSCRIPTION_LOGPROB_THRESHOLD',
+    );
+  });
 });

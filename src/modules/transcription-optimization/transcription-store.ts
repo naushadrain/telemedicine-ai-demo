@@ -236,6 +236,20 @@ export class TranscriptionStore {
       .where("id=:id AND status IN ('PROCESSING','QUEUED')", { id })
       .execute();
   }
+  async recoverAnalysis(
+    table: 'transcription_corrections' | 'medical_report_trials',
+  ) {
+    const target =
+      table === 'transcription_corrections'
+        ? 'transcription_corrections'
+        : 'medical_report_trials';
+    await this.db.query(
+      'UPDATE ' +
+        target +
+        " v SET status='FAILED',error_code='SERVER_RESTART',updated_at=now() FROM recordings r WHERE v.recording_id=r.id AND r.installation_id=$1 AND v.status='PROCESSING'",
+      [this.access.installationId],
+    );
+  }
   async recover() {
     await this.db.query(
       "UPDATE recording_transcription_versions v SET status='FAILED',error_code='SERVER_RESTART',updated_at=now() FROM recordings r WHERE v.recording_id=r.id AND r.installation_id=$1 AND v.status IN ('QUEUED','PROCESSING')",

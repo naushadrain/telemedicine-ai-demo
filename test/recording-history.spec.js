@@ -69,9 +69,11 @@ it('fetches saved text only on demand and renders untrusted multilingual text li
   vi.stubGlobal('fetch', fetch);
   await import('../public/audio-test/history.js');
   const view = nodes.find((n) => n.textContent === 'View transcript');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/transcript'))).toBe(
+    false,
+  );
   await view.onclick();
-  expect(fetch.mock.calls[1][0]).toBe('/recordings/recording/transcript');
+  expect(fetch.mock.calls.at(-1)[0]).toBe('/recordings/recording/transcript');
   expect(nodes.find((n) => n.tag === 'li').textContent).toBe(fullText);
   expect(nodes.every((n) => n.innerHTML === undefined)).toBe(true);
   await nodes.find((n) => n.textContent === 'Copy transcript').onclick();
@@ -136,9 +138,13 @@ it('loads history on entry and renews an expired playback link at the same posit
   vi.stubGlobal('fetch', fetch);
   await import('../public/audio-test/history.js');
   await vi.advanceTimersByTimeAsync(0);
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe('/recordings?limit=1&page=1');
+  expect(ids.get('page').textContent).toBe('Page 1 of 1');
+  expect(ids.get('previous').disabled).toBe(true);
+  expect(ids.get('next').disabled).toBe(true);
+  expect(signed).toBe(0);
   const player = nodes.find((n) => n.tag === 'audio');
-  const control = nodes.find((n) => n.textContent === 'Play');
+  const control = nodes.find((n) => n.textContent === 'Play Recording');
   control.onclick();
   await vi.advanceTimersByTimeAsync(0);
   expect(player.controls).toBe(true);
@@ -152,5 +158,7 @@ it('loads history on entry and renews an expired playback link at the same posit
   expect(player.play).toHaveBeenCalledTimes(2);
   ids.get('refresh').onclick();
   await vi.advanceTimersByTimeAsync(0);
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('?limit=')),
+  ).toHaveLength(2);
 });

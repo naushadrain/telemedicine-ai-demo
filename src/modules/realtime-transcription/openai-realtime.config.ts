@@ -1,4 +1,15 @@
 import { Injectable } from '@nestjs/common';
+import {
+  contextPrompt,
+  terms,
+} from '../transcription-optimization/full-audio.config.js';
+
+function flag(name: string) {
+  const value = process.env[name]?.trim() || 'false';
+  if (!['true', 'false'].includes(value))
+    throw new Error(name + ' must be true or false.');
+  return value === 'true';
+}
 
 function integer(name: string, fallback: number, min: number, max: number) {
   const value = process.env[name] ?? String(fallback);
@@ -33,7 +44,23 @@ export class OpenAIRealtimeConfig {
     8388608,
   );
   readonly maxActive = integer('OPENAI_REALTIME_MAX_SESSIONS', 4, 1, 64);
+  readonly budgetBlockMinutes = integer(
+    'AI_BUDGET_REALTIME_BLOCK_MINUTES',
+    5,
+    1,
+    60,
+  );
   readonly key = process.env.OPENAI_API_KEY?.trim();
+  // Phase 2.9.2. Opt-in recognition hints, both supported by
+  // gpt-live-transcribe and gpt-transcribe. Off keeps the 2.9.1 baseline.
+  readonly keywords =
+    flag('OPENAI_REALTIME_KEYWORDS_ENABLED') &&
+    process.env.TRANSCRIPTION_MEDICAL_VOCABULARY_ENABLED?.trim() !== 'false'
+      ? terms()
+      : [];
+  readonly prompt = flag('OPENAI_REALTIME_CONTEXT_PROMPT_ENABLED')
+    ? contextPrompt
+    : undefined;
 
   constructor() {
     if (

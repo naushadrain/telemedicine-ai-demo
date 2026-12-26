@@ -3,15 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Microphone test · Scribe</title>
+    <title>Scribe · Consultation workspace</title>
+
     <link rel="icon" href="/audio-test/icon.svg" />
+    <link rel="stylesheet" href="/audio-test/tailwind.css" />
     <link rel="stylesheet" href="/audio-test/styles.css" />
+    <link rel="stylesheet" href="/audio-test/dashboard.css" />
+    <link rel="stylesheet" href="/audio-test/report-preview.css" />
+    <link rel="stylesheet" href="/audio-test/clinical-review.css" />
     <script type="module" src="/audio-test/audio-test.js"></script>
     <script type="module" src="/audio-test/history.js"></script>
   </head>
   <body>
     <header>
-      <div class="wrap bar">
+      <div class="workspace bar">
         <div class="brand">
           <svg viewBox="0 0 32 32" aria-hidden="true">
             <path d="M5 14v4m5-9v14m6-19v24m6-19v14m5-9v4" /></svg
@@ -26,52 +31,60 @@
         >
       </div>
     </header>
-    <main class="wrap">
-      <h1>Microphone test</h1>
-      <p class="intro">
-        Use non-sensitive test speech only. Saved recordings are available to
-        this browser profile.
-      </p>
-      <label class="consent"
-        ><input type="checkbox" id="consent" />I consent to recording this test,
-        storing audio in private Wasabi storage and saving metadata in
-        PostgreSQL.</label
-      >
-      <div class="ai-options">
-        <label class="consent"
-          ><input type="checkbox" id="ai-consent" />I consent to sending this
-          test audio to OpenAI for live transcription and saving finalized text
-          in PostgreSQL. Optional, may incur charges.</label
-        >
-        <label
-          >Language
-          <select id="ai-language">
-            <option value="auto">Automatic</option>
-            <option value="ne">Nepali</option>
-            <option value="en">English</option>
-            <option value="hi">Hindi</option>
-            <option value="ne-en">Nepali + English</option>
-            <option value="mixed">Mixed · NE / EN / HI</option>
-          </select></label
-        >
+    <main class="workspace flex flex-col gap-5 py-6 sm:gap-6 sm:py-8">
+      <div>
+        <h1 class="text-3xl sm:text-4xl lg:text-[2.5rem]">Microphone test</h1>
+        <p class="intro mt-2 text-base sm:text-lg">
+          Use non-sensitive test speech only. Saved recordings are available to
+          this browser profile.
+        </p>
       </div>
-      <div class="ai-options">
-        <label class="consent"
-          ><input type="checkbox" id="scribe-consent" />I consent to sending
-          finalized synthetic transcripts to OpenAI for medical drafts and
-          saving versions in PostgreSQL. Requires live transcription and may
-          incur additional charges.</label
+      <section class="card setup" aria-label="Recording settings">
+        <div>
+          <label class="consent"
+            ><input type="checkbox" id="consent" />I consent to recording this
+            test, storing audio in private Wasabi storage and saving metadata in
+            PostgreSQL.</label
+          >
+        </div>
+        <div
+          class="grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_14rem] md:gap-8"
         >
-        <label
-          >Report language
-          <select id="scribe-language">
-            <option value="en">English</option>
-            <option value="ne">Nepali</option>
-            <option value="original">Original</option>
-          </select>
-        </label>
-      </div>
-      <div class="layout">
+          <label class="consent"
+            ><input type="checkbox" id="ai-consent" />I consent to sending this
+            test audio to OpenAI for live transcription and saving finalized
+            text in PostgreSQL. Optional, may incur charges.</label
+          >
+          <label class="grid gap-1 text-sm font-semibold"
+            >Language
+            <select id="ai-language">
+              <option value="auto">Automatic</option>
+              <option value="ne">Nepali</option>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              <option value="ne-en">Nepali + English</option>
+              <option value="mixed">Mixed · NE / EN / HI</option>
+            </select></label
+          >
+        </div>
+        <div
+          class="grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_14rem] md:gap-8"
+        >
+          <label class="consent"
+            ><input type="checkbox" id="scribe-consent" disabled />I consent to
+            sending finalized synthetic transcripts to OpenAI for medical drafts
+            and saving versions in PostgreSQL. Requires live transcription and
+            may incur additional charges.</label
+          >
+          <label class="grid gap-1 text-sm font-semibold"
+            >Report language
+            <select id="scribe-language" disabled>
+              <option value="en">English</option>
+            </select>
+          </label>
+        </div>
+      </section>
+      <div class="grid grid-cols-1 gap-5 lg:grid-cols-[1.6fr_1fr] lg:gap-6">
         <section class="recorder" aria-label="Microphone controls">
           <div class="row">
             <span class="label"
@@ -192,16 +205,23 @@
           and storing a separate transcript. Charges may apply.</label
         >
         <p id="full-status" role="status">Checking availability…</p>
+        <p>
+          <button class="secondary" id="ai-usage-check" type="button">
+            Check AI spend
+          </button>
+          <span id="ai-usage" role="status"></span>
+        </p>
         <p id="mic-details"></p>
         <div id="full-result"></div>
       </section>
       <section class="card scribe">
         <h2>Realtime AI Medical Scribe</h2>
         <p class="draft-notice">
-          AI-generated clinical draft. Requires clinician review. Not a
-          finalized medical record or prescription.
+          AI-generated clinical draft. Requires clinician verification and
+          approval.
         </p>
-        <p id="scribe-status" role="status">Analysis off</p>
+        <p id="scribe-status" role="status">Checking analysis settings…</p>
+        <p id="scribe-help"></p>
         <p id="scribe-metrics"></p>
         <div id="scribe-cards" class="clinical-grid"></div>
       </section>
@@ -262,13 +282,26 @@
           <h2>Recording history</h2>
           <button class="secondary" id="refresh">Refresh recordings</button>
         </div>
+        <p class="analysis-hint">
+          Generate a draft from a completed transcript. Open More Actions to
+          review accuracy, compare versions or retry transcription.
+        </p>
         <p id="history-note" role="status"></p>
         <div id="records"></div>
-        <div class="pages">
-          <button id="previous" class="secondary" disabled>Previous</button
-          ><span id="page"></span
-          ><button id="next" class="secondary" disabled>Next</button>
-        </div>
+        <nav class="pages" aria-label="Recording history pages">
+          <button
+            id="previous"
+            class="secondary"
+            aria-controls="records"
+            disabled
+          >
+            Previous
+          </button>
+          <span id="page" aria-live="polite" aria-atomic="true"></span>
+          <button id="next" class="secondary" aria-controls="records" disabled>
+            Next
+          </button>
+        </nav>
       </section>
     </main>
   </body>

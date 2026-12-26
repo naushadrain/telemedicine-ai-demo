@@ -11,6 +11,8 @@ import {
   initializeDatabase,
   databaseOptions,
 } from '../src/database/config/database.config.js';
+import { AudioSession } from '../src/database/entities/audio-session.entity.js';
+import { SpeakerType } from '../src/database/enums/speaker-type.enum.js';
 import { Consultation } from '../src/database/entities/consultation.entity.js';
 import { Recording } from '../src/database/entities/recording.entity.js';
 import {
@@ -18,6 +20,7 @@ import {
   type Snapshot,
 } from '../src/database/entities/medical-report.entity.js';
 import { RecordingsModule } from '../src/modules/recordings/recordings.module.js';
+import { ClinicalReportsModule } from '../src/modules/clinical-reports/clinical-reports.module.js';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.js';
 import { RecordingAccess } from '../src/modules/recordings/recording-access.js';
 import { TranscriptStore } from '../src/modules/recordings/transcript-store.js';
@@ -57,7 +60,7 @@ describe.runIf(!!url)('isolated PostgreSQL drafts', () => {
   };
   async function launch() {
     const module = await Test.createTestingModule({
-      imports: [RecordingsModule],
+      imports: [RecordingsModule, ClinicalReportsModule.local()],
       controllers: [AudioTestController],
     })
       .overrideProvider(getRepositoryToken(Recording))
@@ -148,6 +151,264 @@ describe.runIf(!!url)('isolated PostgreSQL drafts', () => {
       .send({ consent: true, ...extra });
   const idle = () =>
     vi.waitFor(() => expect(app.get(MedicalScribeService).activeCount).toBe(0));
+  it('persists an English draft and original Nepali evidence for the same tagged audio object', async () => {
+    const c = await db.getRepository(Consultation).save({
+      doctorId: owner,
+      patientId: randomUUID(),
+      startedAt: new Date(),
+    });
+    const a = await fixture('मलाई ज्वरो छ।', c.id);
+    const recording = await db
+      .getRepository(Recording)
+      .findOneByOrFail({ id: a.id });
+    await db.getRepository(AudioSession).save({
+      consultationId: c.id,
+      speakerType: SpeakerType.PATIENT,
+      storageBucket: recording.bucketName,
+      storageKey: recording.objectKey,
+      audioFormat: 'wav',
+    });
+    model.analyze.mockImplementationOnce(
+      async ({ segments }) =>
+        ({
+          annotations: [
+            {
+              ref: segments[0].id,
+              language: 'ne',
+              english: 'I have fever.',
+              uncertain: false,
+              edits: [],
+            },
+          ],
+          facts: [
+            {
+              section: 'chiefComplaint',
+              sourceSegmentId: segments[0].id,
+              replacesSourceSegmentId: null,
+              polarity: 'STATED',
+              status: 'DOCUMENTED',
+              details: [
+                { field: 'description', quote: 'ज्वरो', english: 'fever' },
+              ],
+            },
+          ],
+        }) as never,
+    );
+    const first = await post(a.path, { language: 'ne' }).expect(202);
+    await idle();
+    const saved = (await get(a.path).expect(200)).body;
+    expect(saved).toMatchObject({
+      schemaVersion: 2,
+      reviewRequired: true,
+      reviewStatus: 'REQUIRED',
+      clinicalData: {
+        language: 'en',
+        detectedLanguages: ['ne'],
+        sourceSegments: [
+          {
+            original: 'मलाई ज्वरो छ।',
+            english: 'I have fever.',
+            speaker: 'PATIENT',
+            speakerSource: 'TRACK',
+          },
+        ],
+        chiefComplaint: [
+          { speaker: 'PATIENT', details: { description: 'fever' } },
+        ],
+      },
+    });
+    const versions = await get(
+      '/medical-reports/' + first.body.reportId + '/versions',
+    ).expect(200);
+    expect(versions.body.items[0].clinicalData).toEqual(saved.clinicalData);
+    expect(
+      (await app.get(TranscriptStore).detail(owner, a.transcriptId)).fullText,
+    ).toBe('मलाई ज्वरो छ।');
+  });
+  it('authorizes doctors, serializes changes, deduplicates requests and preserves immutable approvals', async () => {
+    const c = await db
+      .getRepository(Consultation)
+      .save({
+        doctorId: owner,
+        patientId: randomUUID(),
+        startedAt: new Date(),
+      });
+    const a = await fixture('I have fever.', c.id);
+    const accepted = await post(a.path).expect(202);
+    await idle();
+    const id = accepted.body.reportId as string;
+    const path = '/api/clinical-reports/' + id;
+    await request(base).get(path).expect(401);
+    await get(path, other).expect(404);
+    const approve = (body: object, key = cookie) =>
+      request(base)
+        .post(path + '/approve')
+        .set('Cookie', key)
+        .send(body);
+    await approve(
+      {
+        reviewed: true,
+        requestId: randomUUID(),
+        sourceVersion: 1,
+        reportVersion: 0,
+      },
+      other,
+    ).expect(404);
+    const initial = (await get(path).expect(200)).body;
+    expect(initial).toMatchObject({
+      reportVersion: 0,
+      sourceVersion: 1,
+      identityKind: 'LOCAL_SIMULATION',
+      approvedAt: null,
+    });
+    expect(initial.sections).toHaveLength(20);
+    const patch = (body: object, tail = '') =>
+      request(base)
+        .patch(path + tail)
+        .set('Cookie', cookie)
+        .send(body);
+    const meta = (reportVersion: number) => ({
+      reportVersion,
+      sourceVersion: 1,
+      requestId: randomUUID(),
+    });
+    await patch({ ...meta(0), changes: [], approvedBy: owner }).expect(400);
+    const save = {
+      ...meta(0),
+      changes: [
+        {
+          section: 'patientInformation',
+          id: 'patientInformation-0',
+          fields: {
+            name: 'Test Patient',
+            phone: '01234567',
+            occupation: 'Teacher',
+            address: 'Imadol',
+          },
+        },
+        { section: 'prescription', fields: { name: 'TestOnly-X' } },
+      ],
+    };
+    const writes = await Promise.all([
+      patch(save),
+      patch({ ...save, requestId: randomUUID() }),
+    ]);
+    expect(writes.map((w) => w.status).sort()).toEqual([200, 409]);
+    const committed = writes.find((w) => w.status === 200)!.body;
+    expect(committed.reviewStatus).toBe('REVIEW_REQUIRED');
+    await approve({ ...meta(1), reviewed: true }).expect(409);
+    const alerts = (await get(path + '/warnings').expect(200)).body;
+    const missing = alerts.warnings.find(
+      (w: { code: string }) => w.code === 'CHECK_MEDICINE_DOSAGE',
+    );
+    const link = '/warnings/' + missing.id;
+    await patch(
+      { ...meta(1), decision: 'DISMISS', note: 'ignore' },
+      link,
+    ).expect(409);
+    const correction = {
+      ...meta(1),
+      decision: 'CORRECT',
+      note: 'Test entry removed after source review',
+      changes: [{ section: 'prescription', id: missing.entryId, remove: true }],
+    };
+    await patch(correction, link).expect(200);
+    await patch(correction, link).expect(200);
+    await patch({ ...correction, note: 'different' }, link).expect(409);
+    const approval = { ...meta(2), reviewed: true };
+    const approved = (await approve(approval).expect(200)).body;
+    expect(approved).toMatchObject({
+      reviewStatus: 'APPROVED',
+      generationStatus: 'DRAFT',
+      approvedBy: owner,
+      reportVersion: 3,
+      reviewRequired: false,
+    });
+    expect(approved.approvedAt).toBeTruthy();
+    await approve(approval).expect(200);
+    await approve({ ...meta(3), reviewed: true }).expect(409);
+    const revision = (
+      await patch({
+        ...meta(3),
+        changes: [
+          {
+            section: 'followUp',
+            fields: { date: '2027-01-22', instructions: 'Return for review.' },
+          },
+        ],
+      }).expect(200)
+    ).body;
+    expect(revision).toMatchObject({
+      reviewStatus: 'DRAFT',
+      approvedBy: null,
+      approvedAt: null,
+      reportVersion: 4,
+    });
+    const versions = (await get(path + '/versions').expect(200)).body.items;
+    expect(versions).toHaveLength(4);
+    expect(versions[1]).toMatchObject({
+      reviewStatus: 'APPROVED',
+      approvedBy: owner,
+      reportVersion: 3,
+    });
+    expect(versions[2].audit.resolution.decision).toBe('CORRECT');
+    await db.query(
+      "UPDATE medical_reports SET status='GENERATING' WHERE id=$1",
+      [id],
+    );
+    await get(path).expect(409);
+    expect(
+      (await get(path + '/versions').expect(200)).body.items[1].approvedBy,
+    ).toBe(owner);
+    await db.query("UPDATE medical_reports SET status='DRAFT' WHERE id=$1", [
+      id,
+    ]);
+    await expect(
+      db.query(
+        'UPDATE clinical_report_versions SET approved_by=NULL WHERE report_id=$1 AND report_version=3',
+        [id],
+      ),
+    ).rejects.toThrow(/append-only/u);
+    expect(
+      (await get(a.path)).body.clinicalData.patientInformation.name,
+    ).toBeNull();
+    const { generateKeyPair, SignJWT, exportSPKI } = await import('jose');
+    const keys = await generateKeyPair('RS256');
+    const token = (sub: string, role: string) =>
+      new SignJWT({ role })
+        .setSubject(sub)
+        .setIssuedAt()
+        .setAudience('test-clinic')
+        .setIssuer('test-issuer')
+        .setProtectedHeader({ alg: 'RS256' })
+        .setExpirationTime('3m')
+        .sign(keys.privateKey);
+    vi.stubEnv('CLINICAL_TOKEN_ISSUER', 'test-issuer');
+    vi.stubEnv('CLINICAL_TOKEN_AUDIENCE', 'test-clinic');
+    vi.stubEnv('CLINICAL_TOKEN_PUBLIC_KEY', await exportSPKI(keys.publicKey));
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      await approve({ ...meta(0), reviewed: true }).expect(401);
+      const authorize = (access: string) =>
+        request(base)
+          .post(path + '/approve')
+          .set('Authorization', 'Bearer ' + access)
+          .send({ ...meta(0), reviewed: true });
+      await authorize('invalid').expect(401);
+      await authorize(await token(owner, 'PATIENT')).expect(403);
+      await authorize(await token(randomUUID(), 'DOCTOR')).expect(404);
+      const verified = await authorize(await token(owner, 'DOCTOR')).expect(
+        200,
+      );
+      expect(verified.body).toMatchObject({
+        identityKind: 'DOCTOR',
+        approvedBy: owner,
+        reportVersion: 1,
+      });
+    } finally {
+      vi.stubEnv('NODE_ENV', 'development');
+    }
+  }, 20000);
   it('authenticates all routes, claims once, persists versions, filters and recovers after restart', async () => {
     const c = await db.getRepository(Consultation).save({
       doctorId: owner,
@@ -229,8 +490,10 @@ describe.runIf(!!url)('isolated PostgreSQL drafts', () => {
       (await app.get(TranscriptStore).detail(owner, a.transcriptId)).fullText,
     ).toBe('Synthetic symptom');
   }, 15000);
-  it('marks incomplete sources, rejects empty transcripts and prevents duplicate in-flight work', async () => {
-    const a = await fixture('Incomplete', undefined, true);
+  it('rejects incomplete and empty sources and prevents duplicate in-flight work', async () => {
+    const incomplete = await fixture('Incomplete', undefined, true);
+    await post(incomplete.path).expect(409);
+    const a = await fixture('Complete');
     const empty = await fixture('');
     await post(empty.path).expect(400);
     let release!: () => void;
@@ -250,12 +513,7 @@ describe.runIf(!!url)('isolated PostgreSQL drafts', () => {
     }
     await idle();
     expect((await get(a.path).expect(200)).body).toMatchObject({
-      status: 'PARTIAL',
-      clinicalData: {
-        warnings: expect.arrayContaining([
-          expect.objectContaining({ reason: 'INCOMPLETE_TRANSCRIPT' }),
-        ]),
-      },
+      status: 'DRAFT',
     });
   });
   it('preserves a saved version and transcript after a failed regeneration', async () => {

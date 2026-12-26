@@ -1,0 +1,132 @@
+{
+  "name": "telemedicine-transcription-eval",
+  "version": 1,
+  "notice": "Fictional, de-identified scripts written for testing. No real patient data. Each reference is the exact script used to synthesize or read the audio. Re-verify by listening if a person records it.",
+  "referenceSource": "AUTHORED_SCRIPT",
+  "cases": [
+    {
+      "id": "en-dosage",
+      "language": "en",
+      "categories": ["english", "doctor-patient", "medical-terminology", "dosage"],
+      "speakers": 1,
+      "rate": 160,
+      "conditions": ["clean", "noisy"],
+      "reference": "Take paracetamol 500 mg twice daily for five days after meals. You have no allergy to any medicine."
+    },
+    {
+      "id": "en-negation",
+      "language": "en",
+      "categories": ["english", "doctor-patient", "negation"],
+      "speakers": 1,
+      "rate": 160,
+      "conditions": ["clean"],
+      "reference": "I have had a headache for three days. No fever, but I feel dizzy in the morning."
+    },
+    {
+      "id": "en-vitals",
+      "language": "en",
+      "categories": ["english", "medical-terminology", "numbers"],
+      "speakers": 1,
+      "rate": 160,
+      "conditions": ["clean"],
+      "reference": "Your blood pressure is 130/85 mmHg, temperature 99 F and oxygen saturation 97%."
+    },
+    {
+      "id": "en-fast",
+      "language": "en",
+      "categories": ["english", "fast-speech", "dosage"],
+      "speakers": 1,
+      "rate": 230,
+      "conditions": ["clean"],
+      "reference": "Start amoxicillin 250 mg three times a day for seven days and come back after two weeks."
+    },
+    {
+      "id": "en-slow",
+      "language": "en",
+      "categories": ["english", "slow-speech", "medical-terminology"],
+      "speakers": 1,
+      "rate": 110,
+      "conditions": ["clean"],
+      "reference": "Please do a CBC and a blood sugar test before the next visit."
+    },
+    {
+      "id": "en-incomplete",
+      "language": "en",
+      "categories": ["english", "incomplete-sentence", "disfluency"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean"],
+      "reference": "The stomach pain started after I, after I ate rice and then"
+    },
+    {
+      "id": "en-two-speakers",
+      "language": "en",
+      "categories": ["english", "multiple-speakers", "negation"],
+      "speakers": 2,
+      "rate": 160,
+      "conditions": ["clean"],
+      "reference": "Do you have chest pain? No, only cough at night.",
+      "note": "One synthetic voice reads both turns. Real multi-speaker audio is still required."
+    },
+    {
+      "id": "ne-symptoms",
+      "language": "ne",
+      "categories": ["nepali", "doctor-patient", "negation"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean", "noisy"],
+      "reference": "मलाई तीन दिनदेखि ज्वरो छ। खोकी पनि छ तर टाउको दुख्दैन।"
+    },
+    {
+      "id": "ne-dosage",
+      "language": "ne",
+      "categories": ["nepali", "medical-terminology", "dosage", "numbers"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean"],
+      "reference": "पारासिटामोल ५०० एमजी दिनको तीन पटक खाना पछि पाँच दिनसम्म खानुहोस्।"
+    },
+    {
+      "id": "ne-allergy",
+      "language": "ne",
+      "categories": ["nepali", "negation", "medical-terminology"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean"],
+      "reference": "मलाई कुनै औषधिको एलर्जी छैन। पहिले मधुमेह थियो।"
+    },
+    {
+      "id": "mixed-symptoms",
+      "language": "ne-en",
+      "categories": ["mixed", "doctor-patient", "medical-terminology"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean", "noisy"],
+      "reference": "डाक्टर साब, मलाई stomach pain छ र vomiting पनि भयो।"
+    },
+    {
+      "id": "mixed-tests",
+      "language": "ne-en",
+      "categories": ["mixed", "medical-terminology", "follow-up"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean"],
+      "reference": "CBC र blood sugar test गर्नुहोस्, दुई हप्ता पछि follow-up मा आउनुहोस्।"
+    },
+    {
+      "id": "mixed-dosage",
+      "language": "ne-en",
+      "categories": ["mixed", "dosage", "numbers"],
+      "speakers": 1,
+      "rate": 150,
+      "conditions": ["clean"],
+      "reference": "Amoxicillin 250 mg दिनको तीन पटक सात दिनसम्म लिनुहोस्।"
+    }
+  ],
+  "notCoveredBySyntheticAudio": [
+    "different accents",
+    "distinct real voices for multiple speakers",
+    "natural background noise",
+    "spontaneous hesitation and overlapping speech"
+  ]
+}

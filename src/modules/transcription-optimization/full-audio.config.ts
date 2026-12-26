@@ -20,6 +20,8 @@ export interface Profile {
   language: Language;
   vocabulary: boolean;
   terms: string[];
+  // Absent on versions created before Phase 2.9.2.
+  context?: boolean;
 }
 export const medications =
   'Paracetamol,Cetirizine,Amoxicillin,Omeprazole,Pantoprazole,Metformin,Ibuprofen,Electrolyte,Laxative'.split(
@@ -45,7 +47,11 @@ function integer(key: string, n: number, min: number, max: number) {
     throw new Error('Invalid ' + prefix + key);
   return Number(v);
 }
-function terms() {
+// Phase 2.9.2. Context for gpt-transcribe and gpt-live-transcribe. It names
+// the setting only and carries no patient data. Opt-in until evaluated.
+export const contextPrompt =
+  'Doctor and patient consultation. Speakers may switch between Nepali and English. Transcribe verbatim in the spoken language and script. Do not translate.';
+export function terms() {
   const raw = process.env.TRANSCRIPTION_MEDICAL_VOCABULARY;
   const list = raw?.trim()
     ? raw.split(',').map((v) => v.trim())
@@ -58,9 +64,24 @@ function terms() {
     throw new Error('Invalid medical vocabulary');
   return [...new Set(list)];
 }
+function threshold() {
+  const key = 'TRANSCRIPTION_LOGPROB_THRESHOLD';
+  const v = process.env[key]?.trim() || '-1';
+  if (!/^-\d+(\.\d+)?$/.test(v) || Number(v) < -20 || Number(v) >= 0)
+    throw new Error('Invalid ' + key);
+  return Number(v);
+}
 export function fingerprint(profile: Profile) {
   return createHash('sha256')
-    .update(JSON.stringify([profile.model, profile.language, profile.terms]))
+    .update(
+      JSON.stringify([
+        profile.model,
+        profile.language,
+        profile.terms,
+        // Appended only when used, so earlier fingerprints stay identical.
+        ...(profile.context ? ['context-v1'] : []),
+      ]),
+    )
     .digest('hex');
 }
 @Injectable()
@@ -76,6 +97,10 @@ export class FullAudioConfig {
     true,
   );
   readonly vocabulary = flag('TRANSCRIPTION_MEDICAL_VOCABULARY_ENABLED', true);
+  // Phase 2.9.2. Provider token log probabilities, never a confidence score.
+  readonly context = flag('TRANSCRIPTION_CONTEXT_PROMPT_ENABLED', false);
+  readonly logprobs = flag('TRANSCRIPTION_LOGPROBS_ENABLED', false);
+  readonly logprobThreshold = threshold();
   readonly terms = terms();
   readonly model = process.env[prefix + 'MODEL']?.trim() || 'gpt-transcribe';
   readonly language = process.env[prefix + 'LANGUAGE']?.trim() || 'auto';
@@ -105,6 +130,7 @@ export class FullAudioConfig {
       language: language as Language,
       vocabulary,
       terms: vocabulary ? this.terms : [],
+      ...(this.context && model === 'gpt-transcribe' && { context: true }),
     };
   }
   options() {
@@ -116,6 +142,8 @@ export class FullAudioConfig {
       languages,
       vocabulary: this.vocabulary,
       comparison: this.comparison,
+      context: this.context,
+      logprobs: this.logprobs,
     };
   }
 }

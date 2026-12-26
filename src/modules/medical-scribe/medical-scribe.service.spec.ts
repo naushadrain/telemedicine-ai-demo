@@ -76,6 +76,7 @@ function setup(options: Partial<ScribeConfig> = {}) {
     detail: vi.fn(async (_owner: string, id: string) => ({
       transcriptId: id,
       consultationId: null,
+      recordingStatus: 'COMPLETED',
       status: 'COMPLETED',
       fullText: count ? 'synthetic' : '',
       segments: Array.from({ length: count }, (_, i) => ({
@@ -143,13 +144,82 @@ describe('isolated medical scribe pipeline', () => {
     });
     a.finish();
     await vi.advanceTimersByTimeAsync(1);
-    expect(model.analyze).toHaveBeenCalledTimes(3);
+    expect(model.analyze).toHaveBeenCalledTimes(2);
+    expect(store.publish.mock.calls[2][2].metrics.skippedFinalRequest).toBe(
+      true,
+    );
     expect(store.publish.mock.calls[2][2].sourceSegmentIds).toHaveLength(4);
     expect(a.send).toHaveBeenLastCalledWith(
       'saved',
       expect.objectContaining({ version: 3, status: 'DRAFT' }),
     );
     expect(service.activeCount).toBe(0);
+  });
+  it('continues after a non-verbatim batch and publishes only verified quotes from the final pass', async () => {
+    const { listen, model, store, service } = setup();
+    const invalid = async (payload: { segments: Source[] }) => {
+      const result = answer(payload);
+      result.chiefComplaint[0].details.description =
+        'unsupported model wording';
+      return result;
+    };
+    model.analyze
+      .mockImplementationOnce(invalid)
+      .mockImplementationOnce(invalid);
+    const a = listen();
+    a.segment(1);
+    await vi.advanceTimersByTimeAsync(110);
+    expect(service.activeCount).toBe(1);
+    expect(store.publish.mock.calls[0][2].clinicalData.chiefComplaint).toEqual(
+      [],
+    );
+    a.segment(2);
+    a.finish();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(model.analyze).toHaveBeenCalledTimes(2);
+    expect(store.fail).not.toHaveBeenCalled();
+    const [, state, snapshot] = store.publish.mock.calls[1];
+    expect(state).toBe('PARTIAL');
+    expect(snapshot.clinicalData.chiefComplaint).toMatchObject([
+      { sourceSegmentIds: ['A1'] },
+    ]);
+    expect(snapshot.metrics).toMatchObject({
+      processedSegments: 2,
+      queueSize: 0,
+      failedRequests: 0,
+    });
+    expect(JSON.stringify(a.send.mock.calls)).not.toContain(
+      'unsupported model wording',
+    );
+    expect(a.send).toHaveBeenLastCalledWith(
+      'saved',
+      expect.objectContaining({ status: 'PARTIAL', version: 2 }),
+    );
+  });
+  it('rechecks the ordered prefix before reusing a draft and ignores duplicate stop events', async () => {
+    const { listen, transcripts, store, model } = setup();
+    const a = listen();
+    a.segment(1);
+    await vi.advanceTimersByTimeAsync(110);
+    const before = transcripts.detail.getMockImplementation()!;
+    transcripts.detail.mockImplementation(async (owner, id) => {
+      const t = await before(owner, id);
+      t.segments[0].text = 'replacement symptom';
+      return t;
+    });
+    a.finish();
+    a.finish();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(model.analyze).toHaveBeenCalledTimes(2);
+    expect(store.publish).toHaveBeenCalledTimes(2);
+    const final = store.publish.mock.calls[1][2];
+    expect(final.metrics.reusedSegments).toBe(0);
+    expect(final.clinicalData.sourceSegments[0].original).toBe(
+      'replacement symptom',
+    );
+    expect(a.send.mock.calls.filter(([kind]) => kind === 'saved')).toHaveLength(
+      1,
+    );
   });
   it('holds the final pass until an older response settles', async () => {
     const { service, model, listen } = setup();

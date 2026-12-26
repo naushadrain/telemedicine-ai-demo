@@ -144,6 +144,7 @@ describe('Local native WebSocket', () => {
     for (const file of [
       'index.html',
       'styles.css',
+      'tailwind.css',
       'audio-test.js',
       'audio-stream.js',
       'audio-worklet.js',

@@ -7,12 +7,19 @@ import {
   ConflictException,
   NotFoundException,
   HttpException,
+  Optional,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { TranscriptionVersion } from '../../database/entities/transcription-version.entity.js';
-import { FullAudioConfig } from './full-audio.config.js';
+import { FullAudioConfig, type Profile } from './full-audio.config.js';
+import {
+  AiBudgetService,
+  BudgetError,
+  budgetHttp,
+} from '../openai/ai-budget.service.js';
+
 import {
   AudioValidationService,
   PassError,
@@ -53,7 +60,13 @@ export class TranscriptionJobService
     private readonly provider: FullAudioTranscriptionService,
     @Inject(TranscriptionComparisonService)
     private readonly comparison: TranscriptionComparisonService,
+    @Optional()
+    @Inject(AiBudgetService)
+    private readonly budget?: AiBudgetService,
   ) {}
+  private estimate(profile: Profile, pcmBytes: number) {
+    return this.budget?.audio(profile.model, pcmBytes / 48000) ?? null;
+  }
   async onApplicationBootstrap() {
     if (!this.config.enabled) return;
     await this.audio
@@ -114,6 +127,23 @@ export class TranscriptionJobService
         throw new ConflictException(
           'A completed, consented recording is required.',
         );
+      // Phase 2.9.6. Refuse early with a clear message when the spending
+      // limit could not cover this recording. Execution reserves again.
+      if (profile && this.budget?.enabled) {
+        try {
+          this.budget.release(
+            await this.budget.reserve(
+              'FILE_TRANSCRIPTION',
+              profile.model,
+              this.estimate(profile, row.pcmBytes),
+              id,
+            ),
+          );
+        } catch (e) {
+          if (e instanceof BudgetError) throw budgetHttp(e);
+          throw e;
+        }
+      }
       const v = await this.store.claim(
         row,
         profile,
@@ -184,16 +214,18 @@ export class TranscriptionJobService
       const profile = v.details.profile!;
       if (profile.vocabulary && !this.config.vocabulary)
         throw new PassError('VOCABULARY_DISABLED');
+      const recording = row;
       const signal = this.shutdown.signal;
       const { quality, result } = await this.audio.use(
-        row,
+        recording,
         async (path, quality) => ({
           quality,
           result: await this.provider.transcribe(
             path,
-            row.pcmBytes,
+            recording.pcmBytes,
             profile,
             signal,
+            v.recordingId,
           ),
         }),
       );
@@ -204,6 +236,8 @@ export class TranscriptionJobService
         ...flags(text, this.config.validateLanguage),
       ];
       if (result.parts > 1) review.push('CHECK_PART_BOUNDARIES');
+      if (result.lowProbability?.length)
+        review.push('LOW_PROVIDER_PROBABILITY');
       if (
         this.config.validateLanguage &&
         result.detectedLanguages.some(

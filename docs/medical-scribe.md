@@ -1,5 +1,7 @@
 # Phase 2.9 medical drafts
 
+See [Phase 2.9.4 validation and replay results](phase-2.9.4.md) for the English report contract and the synthetic benchmark.
+
 **AI-generated clinical draft. Requires clinician review. Not a finalized medical record or prescription.**
 
 Use synthetic speech only. This feature runs in the existing local development application. It does not approve reports, issue prescriptions, place orders, create PDFs or print records.
@@ -18,7 +20,7 @@ npm run start:dev
 
 Set `NODE_ENV=development`, `OPENAI_REALTIME_ENABLED=true` and `OPENAI_MEDICAL_SCRIBE_ENABLED=true` for a live demonstration. Restart Nest after changing environment settings. The scribe is off by default. The saved-transcript REST flow does not require a running transcription connection. No key is embedded in browser scripts.
 
-Open [Microphone test](http://localhost:3000/audio-test/) in a dedicated browser profile. Check recording, transcription and scribe consent separately. Choose the speech language and report language. Start recording and pause between synthetic turns so the transcription provider can finalize them. Only committed turns trigger analysis. Expand the highlighted cards, check the evidence and warnings, then stop. Wait for the three independent results for audio storage, transcript persistence and report persistence. Audio PASS alone does not establish scribe success.
+Open [Microphone test](http://localhost:3000/audio-test/) in a dedicated browser profile. Check recording, transcription and scribe consent separately. Choose the speech language. Generated reports use English. Start recording and pause between synthetic turns so the transcription provider can finalize them. Only committed turns trigger analysis. Expand the highlighted cards, check the evidence and warnings, then stop. Wait for the three independent results for audio storage, transcript persistence and report persistence. Audio PASS alone does not establish scribe success.
 
 ### Configuration
 
@@ -28,8 +30,8 @@ Use the prefix `OPENAI_MEDICAL_SCRIBE_` on each setting. See [the environment te
 |---|---|---|
 | ENABLED | false | Explicit deployment opt-in |
 | MODEL | gpt-4.1-mini | Also allows gpt-4.1 or gpt-5-mini, subject to project access |
-| LANGUAGE | en | en, ne or original when no request preference is supplied |
-| BATCH_INTERVAL_MS | 10000 | Wait after the minimum committed count, 1000–120000 |
+| LANGUAGE | en | Legacy en, ne and original inputs remain accepted. Output is always en |
+| BATCH_INTERVAL_MS | 20000 | Delay after the minimum committed count for subsequent batches, 1000–120000. The first eligible batch waits 1000 ms |
 | MIN_NEW_SEGMENTS | 1 | Up to MAX_BATCH_SIZE |
 | MAX_BATCH_SIZE | 12 | Up to MAX_PENDING_SEGMENTS |
 | MAX_PENDING_SEGMENTS | 100 | 1–500, overflow fails only the scribe |
@@ -46,8 +48,8 @@ Expiration hides the report and versions from API reads. The database stores the
 1. The existing gateway validates 24 kHz PCM chunks and acknowledges them. RecordingsService writes the WAV and handles private Wasabi upload and recording metadata.
 2. OpenAIRealtimeService streams consented audio independently. Partial and final transcription events keep their existing contracts.
 3. TranscriptPersistence serializes writes of final turns. TranscriptStore links predecessor IDs, assigns sequence positions and verifies the completed text.
-4. MedicalScribeService listens for successful write notifications. Each job tracks a count and timer. PostgreSQL holds the text. One request at a time runs per consultation, or per recording when unlinked. Up to eight active jobs run per process. A batch includes new ordered segments, four preceding turns, the current extracted fields and IDs. No model call is made for empty batches or audio ACKs.
-5. After transcript finalization the worker waits for an in-flight batch, rereads the saved ordered source and requests a complete extraction. It validates the result again and flags evidence dropped from the previous version. A partial source yields PARTIAL or failure. A missing, unconfirmed or empty source cannot become DRAFT. If the browser leaves, the existing transcription interruption handling determines the saved source state. Report work can finish without a socket.
+4. MedicalScribeService listens for successful write notifications. Each job tracks a count and timer. PostgreSQL holds the text. One request at a time runs per consultation, or per recording when unlinked. Up to eight active jobs run per process. A batch includes new ordered segments, up to two preceding turns and up to two recent findings from each populated section. No model call is made for empty batches or audio ACKs.
+5. After transcript finalization the worker waits for an in-flight batch, rereads the saved ordered source and compares its prefix hash. It processes remaining segments in bounded batches. A changed prefix or a previously unsupported quote followed by new evidence triggers reprocessing. Unchanged completed batches can finalize without another request. Saved generation requires a completed recording and a finalized, nonempty transcript. A live session cannot finalize from a partial transcript. If the browser leaves, the existing transcription interruption handling determines the saved source state. Report work can finish without a socket.
 6. ReportStore atomically updates the current snapshot and appends a version. The worker emits saved only after commit. A failure preserves previous snapshots. Retrieve history after reconnecting. A restart with the feature enabled marks unfinished jobs from this installation INTERRUPTED. Regeneration always requires fresh consent.
 
 ## Clinical contract
@@ -55,12 +57,16 @@ Expiration hides the report and versions from API reads. The database stores the
 [clinical.ts](../src/modules/medical-scribe/clinical.ts) exports the exact system instructions and strict JSON Schema shared by the Responses API and Ajv. To inspect them locally after building, run the following command. No AI request is made.
 
 ```powershell
-node --input-type=module -e "import {schema,instructions} from './dist/modules/medical-scribe/clinical.js'; console.log(instructions, JSON.stringify(schema,null,2))"
+node --input-type=module -e "import {wireSchema as schema,instructions} from './dist/modules/medical-scribe/clinical.js'; console.log(instructions, JSON.stringify(schema,null,2))"
 ```
 
-All 20 keys are required. The model must return null for patientInformation. The server supplies patient ID, consultation ID, doctor ID and date from the authorized consultation where available. There is no verified name, age, gender or speaker source in this application. BMI is accepted only when explicitly documented. Generic medication names are never guessed.
+The provider returns compact facts and segment annotations. The server expands them and checks all 20 keys against the existing extraction schema. Patient information comes from server metadata and explicit, unverified transcript statements. The server supplies patient ID, consultation ID, doctor ID and date from the authorized consultation where available. Ambiguous or conflicting demographics stay blank and retain references for review. BMI is accepted only when explicitly documented. Generic medication names are never guessed.
 
-The other 19 keys are arrays. Each finding has a source segment UUID, nullable replacement UUID, polarity, status and a closed object of nullable field values. The system instructions require literal evidence, original meaning, negation and uncertainty, separate existing and new medications, explicit corrections and no autonomous clinical decisions. The backend checks IDs and verbatim spans, rejects truncated numbers and unsupported statuses or assertions, merges exact duplicates and attaches evidence and review flags. The stored form includes sourceSegmentIds, evidence, speaker, verificationStatus, details, status and polarity. UNKNOWN is the only speaker emitted with this transcription source. DOCTOR, PATIENT and OTHER are reserved for verified attribution. No confirmed diagnosis is inferred.
+A successful model request can still return an unsupported finding. Provider failure metrics only count errors in the request and response handling stage. The scribe checks each finding against one cited segment before merging it or applying a correction. If the ID is unknown, every detail is null, or a quote fails the exact wording and number boundaries, the whole finding is excluded. The worker continues without an extra model call. The review warning includes the section, `UNSUPPORTED_EVIDENCE`, a reason (`UNKNOWN_SEGMENT`, `EMPTY_FINDING` or `QUOTE_MISMATCH`) and only a validated segment ID when available. Rejected text and invented IDs stay out of the saved draft.
+
+A final extraction with exclusions or missing earlier evidence is saved as `PARTIAL` with clinician review required. A warning-only partial report may contain no supported clinical findings. Review **Review Warnings**, source evidence and prior versions. Invalid JSON or a malformed response fails the request. The worker excludes individually unsupported claims and records the reasons. Older failed attempts are unchanged. For a completed synthetic transcript, use **Recording history → More Actions → Regenerate Medical Report** after review and consent. This can incur a new charge.
+
+The other 19 keys are arrays. Each finding has a source segment UUID, nullable replacement UUID, polarity, status and a closed object of nullable field values. The system instructions require literal evidence, original meaning, negation and uncertainty, separate existing and new medications, explicit corrections and no autonomous clinical decisions. The backend checks IDs and verbatim spans, rejects truncated numbers and unsupported statuses or assertions, merges exact duplicates and attaches evidence and review flags. The stored form includes sourceSegmentIds, evidence, speaker, verificationStatus, details, status and polarity. DOCTOR and PATIENT require matching audio metadata. The mono microphone normally yields UNKNOWN. No confirmed diagnosis is inferred.
 
 | Section | Structured contents |
 |---|---|
@@ -85,7 +91,7 @@ The other 19 keys are arrays. Each finding has a source segment UUID, nullable r
 | Follow-up | Duration, date, investigations, return precautions and instructions |
 | Review required | Ambiguities, missing details, conflicts, unknown speakers and incomplete sources |
 
-English and Nepali report labels are localized in the page. Original mode uses neutral English field labels and source wording. All modes retain verbatim values, including Hindi, Nepali and mixed speech, and stable JSON keys. There is no free translation of clinical claims. Exact text matches cannot establish clinical truth, speaker identity, negation scope or the correct relationship between numbers and medications. Heuristic flags may miss or overflag statements. Review the complete source before any use.
+New reports use English labels and descriptions. The evidence retains original wording, a corrected copy and an unverified English translation when supported. Exact text matches cannot establish clinical truth, speaker identity, negation scope or the correct relationship between numbers and medications. Heuristic flags may miss or overflag statements. Review the complete source before any use.
 
 ## Persistence
 
@@ -123,7 +129,7 @@ The list accepts recordingId, consultationId, patientId, status, sort (asc or de
 Use the existing local socket at `ws://localhost:3000/realtime-transcription` with the same authenticated profile. Start a session with the following message.
 
 ```json
-{"event":"audio:start","data":{"persist":true,"consent":true,"transcriptionConsent":true,"language":"mixed","scribeConsent":true,"reportLanguage":"ne"}}
+{"event":"audio:start","data":{"persist":true,"consent":true,"transcriptionConsent":true,"language":"mixed","scribeConsent":true,"reportLanguage":"en"}}
 ```
 
 Continue using the existing audio:chunk and audio:stop formats on that connection. Optional consultationId on audio:start must pass the existing ownership check. The report channel uses the prefix `medical-report:` and sends only to the originating socket.
@@ -142,7 +148,7 @@ The browser discards mismatched session IDs and stale versions. Under socket pre
 
 ## OpenAI, cost and privacy
 
-The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) uses server-side credentials, instructions separate from untrusted JSON input, no tools, store disabled, and [strict Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs). [GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) supports this format. The worker rejects refusals, incomplete responses, invalid JSON and schema violations. It limits serialized input to 96,000 bytes, output to 10,000 tokens, arrays to 50 items per section and the draft to 192 KiB. Large consultations may require splitting. The final pass includes the full ordered text and can cost more than a batch.
+The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) uses server-side credentials, instructions separate from untrusted JSON input, no tools, store disabled, and [strict Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs). [GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) supports this format. The worker rejects refusals, incomplete responses, invalid JSON and schema violations. It limits serialized input to 96,000 bytes, output to 10,000 tokens, arrays to 50 items per section and the draft to 192 KiB. Large consultations may require splitting. Finalization can reuse committed findings when the ordered source matches.
 
 The service counts attempts, failed provider calls, committed segments, queue size, last batch time, first extraction latency, final analysis latency and reported input/output tokens. Latencies are measured before the database commit. Tokens from mocks are not billing estimates. Check actual usage and project-specific [rate limits](https://developers.openai.com/api/docs/guides/rate-limits). Authentication and request errors stop immediately. Transient connection errors, timeouts, 429 and server errors have bounded retries. See [error handling](https://developers.openai.com/api/docs/guides/error-codes).
 

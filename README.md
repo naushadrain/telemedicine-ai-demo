@@ -674,6 +674,10 @@ Wait for **PASS** and play the recording from history. An ACK confirms transport
 and a temporary file write. Only **COMPLETED** confirms storage and metadata.
 Earlier WebSocket examples without `persist: true` still exercise transport only.
 
+The microphone page serves Tailwind CSS locally. After changing utility classes
+in `public/audio-test/index.html` or editing `tailwind.input.css`, run
+`npm run build:css` to refresh `tailwind.css`. The full build also runs this step.
+
 See the [microphone testing guide](docs/microphone-test.md) for manual
 duration checks, fault simulations, browser requirements and automated tests.
 
@@ -696,6 +700,35 @@ See [full-audio transcription and accuracy testing](docs/dual-pass-transcription
 for setup, model settings, private retrieval, version history, reference scoring and measured results.
 Use synthetic speech and keep medical drafts disabled during evaluation.
 
+[Phase 2.9.4 validation and replay results](docs/phase-2.9.4.md) describe English reports, source evidence and review flags.
+
+## Medical Report Preview
+
+[Phase 2.9.5 doctor review and approval](docs/clinical-review.md) covers the editor, evidence, alerts, immutable revisions and production API authentication. Local approvals are simulations for synthetic data.
+
+Open **Recording history** on the [local audio test page](http://127.0.0.1:3000/audio-test/).
+Choose **Generate Medical Report** on a completed synthetic transcript, or **View Medical Report** to reopen a draft.
+The [preview guide](docs/report-preview.md) explains consent, live settings, source evidence, report versions and verification.
+
+## Transcript analysis dashboard
+
+Open a saved synthetic recording in `/audio-test/` and choose **More Actions → Analyze transcript**.
+The [dashboard guide](docs/transcript-dashboard.md) covers setup, the five tabs, consent,
+API routes, migrations, verification results and clinical limitations.
+
+## Phases 2.9.2 to 2.9.6 transcription quality and spend limits
+
+See [transcription quality, correction and AI spend limits](docs/transcription-quality.md)
+for consolidation, conservative correction, medical term review, accuracy evaluation and the
+application-level budget. Measured results are in [the execution report](docs/transcription-quality-results.md).
+Run `npm run test:transcription-quality` for local tests.
+
+## Phase 3.0.1 medical report generation trial
+
+See [the report trial guide](docs/report-trial.md) for the workflow, API, safety checks and evaluation, and
+[the trial results](docs/report-trial-results.md) for measured accuracy, cost and sample reports.
+Testing only: drafts always require doctor verification. Run `npm run test:report-trial` for local tests.
+
 ## Phase 2.9 medical drafts
 
 [Setup, API contracts and verification](docs/medical-scribe.md) cover the optional local scribe.
@@ -707,7 +740,7 @@ Every version requires clinician review.
 Review `npm run migration:show`, apply the additive recording transcript migration
 with `npm run migration:run` on a verified development database and restart Nest.
 The existing microphone page saves finalized segments only when transcription
-is requested with consent. Look for **Transcript database** and then open
+is requested with consent. Look for **Persistence** and then open
 **View transcript** in Recording History. Clearing the live panel does not delete
 saved data. Use non-sensitive synthetic speech.
 

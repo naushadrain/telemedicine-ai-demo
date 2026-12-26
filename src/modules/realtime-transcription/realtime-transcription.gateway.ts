@@ -295,6 +295,8 @@ export class RealtimeTranscriptionGateway
       totalBytes: 0,
       fullAudio: data?.fullAudio?.consent === true ? data.fullAudio : undefined,
     };
+    const liveScribe =
+      data?.scribeConsent === true && !active.fullAudio && this.ai?.scribeReady;
     if (capture) {
       if (data?.transcriptionConsent === true && this.ai)
         active.transcription = this.ai.start(
@@ -302,7 +304,7 @@ export class RealtimeTranscriptionGateway
           sessionId,
           capture.row.id,
           data.language ?? 'auto',
-          data.scribeConsent === true && !active.fullAudio
+          liveScribe
             ? { owner: capture.row.userId, language: data.reportLanguage }
             : undefined,
         );
@@ -330,8 +332,7 @@ export class RealtimeTranscriptionGateway
           recordingStatus: 'RECORDING',
           ...(active.transcription && {
             transcriptPersistence: true,
-            ...(data?.scribeConsent === true &&
-              !active.fullAudio && { medicalScribe: true }),
+            ...(liveScribe && { medicalScribe: true }),
           }),
         }),
       },

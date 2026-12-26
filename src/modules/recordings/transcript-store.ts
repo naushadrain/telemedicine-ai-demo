@@ -14,10 +14,14 @@ import {
   type TranscriptState,
 } from '../../database/entities/recording-transcript.entity.js';
 
+import { identify, speakerTimeline } from '../medical-scribe/speaker.js';
 export interface FinalSegment {
   providerSegmentId: string;
   previousSegmentId?: string | null;
   text: string;
+  // Phase 2.9.2. Turn position in the recorded audio, when known.
+  startTimeMs?: number | null;
+  endTimeMs?: number | null;
 }
 export interface Outcome {
   status: 'completed' | 'interrupted' | 'failed';
@@ -26,6 +30,14 @@ export interface Outcome {
   errorCode?: string;
 }
 
+function timing(s: FinalSegment) {
+  return Number.isSafeInteger(s.startTimeMs) &&
+    Number.isSafeInteger(s.endTimeMs) &&
+    s.startTimeMs! >= 0 &&
+    s.endTimeMs! >= s.startTimeMs!
+    ? { startTimeMs: s.startTimeMs, endTimeMs: s.endTimeMs }
+    : {};
+}
 export function assemble(rows: TranscriptSegment[], result: Outcome) {
   const byParent = new Map<string | null, TranscriptSegment | null>();
   for (const row of rows) {
@@ -183,6 +195,7 @@ export class TranscriptStore {
           await tx.update(TranscriptSegment, where, {
             linked,
             previousSegmentId,
+            ...timing(segment),
           });
         return transcript.segmentCount;
       }
@@ -191,6 +204,7 @@ export class TranscriptStore {
         previousSegmentId,
         linked,
         text: segment.text,
+        ...timing(segment),
       });
       await tx.increment(RecordingTranscript, { id }, 'segmentCount', 1);
       return transcript.segmentCount + 1;
@@ -269,7 +283,14 @@ export class TranscriptStore {
   async detail(userId: string, id: string, byRecording = false) {
     const row = (await this.authorized(userId)
       .andWhere(byRecording ? 't.recordingId = :id' : 't.id = :id', { id })
-      .addSelect(['r.id', 'r.sessionId', 'r.consultationId'])
+      .addSelect([
+        'r.id',
+        'r.sessionId',
+        'r.consultationId',
+        'r.status',
+        'r.objectKey',
+        'r.bucketName',
+      ])
       .leftJoinAndMapMany(
         't.segments',
         TranscriptSegment,
@@ -281,12 +302,16 @@ export class TranscriptStore {
       .getOne()) as
       (RecordingTranscript & { segments: TranscriptSegment[] }) | null;
     if (!row) throw new NotFoundException('Transcript not found.');
+    const track = await speakerTimeline(this.manager, row.recording!);
     return {
       ...summary(row),
+      recordingStatus: row.recording!.status,
       sessionId: row.recording!.sessionId,
       consultationId: row.recording!.consultationId,
       fullText: row.fullText,
-      segments: row.segments,
+      segments: row.segments.map((s) =>
+        Object.assign(s, identify(track, s.startTimeMs, s.endTimeMs)),
+      ),
     };
   }
 

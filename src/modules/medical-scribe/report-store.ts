@@ -30,6 +30,7 @@ function view(row: MedicalReport, full = true) {
     consultationId: r.consultationId,
     status: row.status,
     reviewStatus: row.reviewStatus,
+    reviewRequired: true,
     version: row.version,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -76,6 +77,11 @@ export class ReportStore {
         })
         .andWhere(
           '(r.consultationId IS NULL OR c.doctorId = CAST(r.userId AS text))',
+        )
+        .andWhere(
+          process.env.NODE_ENV === 'production'
+            ? 'c.patientId IS NOT NULL AND c.doctorId = CAST(r.userId AS text)'
+            : 'TRUE',
         )
         .andWhere('(m.expiresAt IS NULL OR m.expiresAt > now())')
         .andWhere(`NOT EXISTS (
@@ -133,6 +139,7 @@ export class ReportStore {
         createdAt,
         status,
         reviewStatus: 'REQUIRED',
+        reviewRequired: true,
         ...snapshot,
       })),
       page,

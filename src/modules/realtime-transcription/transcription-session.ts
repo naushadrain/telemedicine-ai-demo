@@ -57,6 +57,8 @@ export class TranscriptionSession {
   private ready = false;
   private ended = false;
   private stoppedAt?: number;
+  private limited?: string;
+  private lastTimed: string | null = null;
   private flushed = false;
   private connectTimer?: NodeJS.Timeout;
   private finalTimer?: NodeJS.Timeout;
@@ -75,6 +77,14 @@ export class TranscriptionSession {
   private trailingQuiet = 0;
   private speech = false;
   private commits = 0;
+  // Phase 2.9.2. Audio time of each committed turn, derived from samples.
+  private appended = 0;
+  private turnStart = 0;
+  private readonly spans: { startMs: number; endMs: number }[] = [];
+  private readonly timing = new Map<
+    string,
+    { startMs: number; endMs: number }
+  >();
   private readonly committed = new Map<string, string | null>();
   private readonly next = new Map<string | null, string>();
   private readonly ordered: string[] = [];
@@ -90,6 +100,8 @@ export class TranscriptionSession {
     private readonly notify: Notify,
     private readonly release: () => void,
     private readonly persist?: (segment: FinalSegment) => void,
+    // Phase 2.9.6. Observes received audio bytes for spend tracking.
+    private readonly meter?: (bytes: number) => boolean,
   ) {}
 
   get active() {
@@ -147,7 +159,14 @@ export class TranscriptionSession {
               input: {
                 format: { type: 'audio/pcm', rate: 24000 },
                 turn_detection: null,
-                transcription: { model: this.config.model, languages },
+                transcription: {
+                  model: this.config.model,
+                  languages,
+                  ...(this.config.keywords?.length && {
+                    keywords: this.config.keywords,
+                  }),
+                  ...(this.config.prompt && { prompt: this.config.prompt }),
+                },
               },
             },
           },
@@ -168,6 +187,7 @@ export class TranscriptionSession {
 
   append(pcm: Buffer) {
     if (this.ended || this.stoppedAt !== undefined) return;
+    if (this.meter && !this.meter(this.totalBytes + pcm.length)) return;
     this.firstAudioAt ??= performance.now();
     this.received++;
     this.totalBytes += pcm.length;
@@ -190,6 +210,17 @@ export class TranscriptionSession {
     this.pump();
   }
 
+  /**
+   * Phase 2.9.6. Stop accepting audio because of an application limit, but
+   * flush what was received and finalize normally so no text is lost.
+   */
+  limit(code: string) {
+    if (this.ended || this.stoppedAt !== undefined) return;
+    this.limited = code;
+    this.notify('limited', { code });
+    this.stop();
+  }
+
   private send(event: object, done?: () => void) {
     if (this.ended) return;
     try {
@@ -205,6 +236,11 @@ export class TranscriptionSession {
 
   private commit() {
     this.commits++;
+    this.spans.push({
+      startMs: Math.round(this.turnStart / 48),
+      endMs: Math.round(this.appended / 48),
+    });
+    this.turnStart = this.appended;
     this.turnBytes = this.trailingQuiet = 0;
     this.speech = false;
     this.send({ type: 'input_audio_buffer.commit' });
@@ -223,10 +259,13 @@ export class TranscriptionSession {
       return;
     }
     // Defer the boundary until another full chunk exists. A short last chunk
-    // therefore cannot become an isolated, undersized turn.
+    // therefore cannot become an isolated, undersized turn. Past 15 seconds
+    // the turn ends after the next quiet chunk, so a word is less likely to
+    // be cut, and is forced at 25 seconds.
     if (
       pcm.length === 12000 &&
-      (this.turnBytes >= 15 * 48000 ||
+      (this.turnBytes >= 25 * 48000 ||
+        (this.turnBytes >= 15 * 48000 && this.trailingQuiet > 0) ||
         (this.speech && this.trailingQuiet >= 36000))
     )
       this.commit();
@@ -237,6 +276,7 @@ export class TranscriptionSession {
       this.speech = true;
     }
     this.turnBytes += pcm.length;
+    this.appended += pcm.length;
     this.sending = true;
     this.send(
       { type: 'input_audio_buffer.append', audio: pcm.toString('base64') },
@@ -307,14 +347,22 @@ export class TranscriptionSession {
       this.lastCommitted = id;
       this.committed.set(id, previous);
       this.next.set(previous, id);
-      // A final can precede its commit. Link the same persisted item once
-      // its predecessor is known, even if an earlier turn is still missing.
-      if (this.finals.has(id))
-        this.persist?.({
-          providerSegmentId: id,
-          previousSegmentId: previous,
-          text: this.finals.get(id)!,
-        });
+      // Commit acknowledgements may be out of order. Assign times by predecessor chain.
+      let linked = this.next.get(this.lastTimed);
+      while (linked && !this.timing.has(linked)) {
+        const span = this.spans[this.timing.size];
+        if (!span) break;
+        this.timing.set(linked, span);
+        this.lastTimed = linked;
+        if (this.finals.has(linked))
+          this.persist?.({
+            providerSegmentId: linked,
+            previousSegmentId: this.committed.get(linked),
+            text: this.finals.get(linked)!,
+            ...this.times(linked),
+          });
+        linked = this.next.get(linked);
+      }
     } else {
       if (this.finals.has(id)) return;
       const final = e.type === prefix + 'completed';
@@ -332,8 +380,11 @@ export class TranscriptionSession {
       this.finals.set(id, text);
       this.persist?.({
         providerSegmentId: id,
-        previousSegmentId: this.committed.get(id),
+        previousSegmentId: this.timing.has(id)
+          ? this.committed.get(id)
+          : undefined,
         text,
+        ...this.times(id),
       });
       for (const k of [
         'seconds',
@@ -356,10 +407,16 @@ export class TranscriptionSession {
         text: this.finals.get(cursor),
         isFinal: true,
         firstTextMs: this.firstTextMs ?? null,
+        ...this.times(cursor),
       });
       cursor = this.next.get(cursor);
     }
     this.completeIfReady();
+  }
+
+  private times(id: string) {
+    const t = this.timing.get(id);
+    return t ? { startTimeMs: t.startMs, endTimeMs: t.endMs } : {};
   }
 
   private completeIfReady() {
@@ -377,7 +434,12 @@ export class TranscriptionSession {
       .map((id) => this.finals.get(id)!.trim())
       .filter(Boolean)
       .join(' ');
-    this.end('completed', { transcript, segmentIds: [...this.ordered] });
+    this.end(this.limited ? 'interrupted' : 'completed', {
+      ...(this.limited && { code: this.limited }),
+      transcript,
+      segmentIds: [...this.ordered],
+      segmentTimings: this.ordered.map((id) => this.timing.get(id) ?? null),
+    });
   }
 
   fail(code: string) {
@@ -406,6 +468,8 @@ export class TranscriptionSession {
     this.ordered.length = 0;
     this.items.clear();
     this.seen.clear();
+    this.timing.clear();
+    this.spans.length = 0;
     if (status === 'completed') this.socket?.close(1000);
     else this.socket?.terminate();
     this.release();
